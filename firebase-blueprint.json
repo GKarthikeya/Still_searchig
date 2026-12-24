@@ -297,13 +297,19 @@
     },
     "SiteSettings": {
       "title": "Site Settings",
-      "description": "Storefront configuration including WhatsApp support phone number.",
+      "description": "Storefront configuration including WhatsApp support phone number and project inquiry email.",
       "type": "object",
       "properties": {
         "adminPhone": {
           "type": "string",
           "description": "WhatsApp support number used in order tracking links.",
           "maxLength": 30
+        },
+        "contactEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Owner email address receiving custom project inquiries.",
+          "maxLength": 200
         },
         "updatedAt": {
           "type": "string",
@@ -312,6 +318,87 @@
         }
       },
       "required": ["adminPhone", "updatedAt"]
+    },
+    "CustomProjectRequest": {
+      "title": "Custom Project Request",
+      "description": "Student-submitted custom college project idea or build request with contact details.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Request ID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Optional Firebase Auth UID if submitted while signed in.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Student full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Student contact email address.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "phone": {
+          "type": "string",
+          "description": "Student phone or WhatsApp number.",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "title": {
+          "type": "string",
+          "description": "Short project title or topic.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "description": "Detailed project description and requirements.",
+          "minLength": 1,
+          "maxLength": 2500
+        },
+        "timeline": {
+          "type": "string",
+          "description": "Optional preferred delivery timeline.",
+          "maxLength": 60
+        },
+        "budget": {
+          "type": "string",
+          "description": "Optional approximate budget range.",
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["New", "Reviewed", "Contacted", "Completed", "Archived"],
+          "description": "Admin follow-up status."
+        },
+        "date": {
+          "type": "string",
+          "description": "ISO timestamp string when request was submitted.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["id", "name", "email", "phone", "title", "description", "status", "date", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -338,6 +425,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteSettings" },
       "description": "Store configuration readable by signed-in users and writable only by admins."
+    },
+    "/customProjects/{requestId}": {
+      "schema": { "$ref": "#/entities/CustomProjectRequest" },
+      "description": "Student custom project requests; write-only submission for visitors with PII strictly readable/manageable by admins."
     }
   }
 }

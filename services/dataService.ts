@@ -34,9 +34,12 @@ import {
   AdminRecord,
   OrderStatus,
   SiteSettings,
+  CustomProjectRequest,
+  ProjectRequestStatus,
   Ad,
   ADMIN_PHONE_NUMBER,
-  PRIMARY_ADMIN_EMAIL,
+  OWNER_CONTACT_EMAIL,
+  OWNER_ADMIN_EMAILS,
   Address,
 } from '../types';
 
@@ -601,9 +604,9 @@ export const dataService = {
           };
         }
 
-        // Check trusted admin status (verified primary admin email OR /admins/{uid})
+        // Check trusted admin status (verified primary/owner admin emails OR /admins/{uid})
         const isPrimaryAdmin =
-          fbUser.emailVerified && fbUser.email === PRIMARY_ADMIN_EMAIL;
+          fbUser.emailVerified && OWNER_ADMIN_EMAILS.includes(fbUser.email || '');
         let isListedAdmin = false;
         if (!isPrimaryAdmin) {
           try {
@@ -709,9 +712,12 @@ export const dataService = {
       const snap = await getDoc(doc(db, 'settings', 'store'));
       if (snap.exists()) {
         const data = snap.data();
-        return { adminPhone: clampStr(data.adminPhone, 30) || ADMIN_PHONE_NUMBER };
+        return {
+          adminPhone: clampStr(data.adminPhone, 30) || ADMIN_PHONE_NUMBER,
+          contactEmail: clampStr(data.contactEmail, 200) || OWNER_CONTACT_EMAIL,
+        };
       }
-      return { adminPhone: ADMIN_PHONE_NUMBER };
+      return { adminPhone: ADMIN_PHONE_NUMBER, contactEmail: OWNER_CONTACT_EMAIL };
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, path);
     }
@@ -722,10 +728,14 @@ export const dataService = {
     try {
       const ref = doc(db, 'settings', 'store');
       const snap = await getDoc(ref);
-      const payload = {
+      const payload: Record<string, unknown> = {
         adminPhone: clampStr(settings.adminPhone, 30),
         updatedAt: serverTimestamp(),
       };
+      const cleanEmail = clampStr(settings.contactEmail, 200);
+      if (cleanEmail) {
+        payload.contactEmail = cleanEmail;
+      }
       if (snap.exists()) {
         await updateDoc(ref, payload);
       } else {
@@ -733,6 +743,114 @@ export const dataService = {
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  },
+
+  // Custom College Project Inquiries
+  submitCustomProject: async (
+    input: Omit<CustomProjectRequest, 'id' | 'status' | 'date'>
+  ): Promise<CustomProjectRequest> => {
+    const id = makeDocId('cpr');
+    const path = `customProjects/${id}`;
+    const cleanName = clampStr(input.name, 120);
+    const cleanEmail = clampStr(input.email, 200);
+    const cleanPhone = clampStr(input.phone, 30);
+    const cleanTitle = clampStr(input.title, 160);
+    const cleanDescription = clampStr(input.description, 2500);
+    const cleanTimeline = clampStr(input.timeline, 60);
+    const cleanBudget = clampStr(input.budget, 60);
+
+    if (!cleanName || !cleanEmail || !cleanPhone || !cleanTitle || !cleanDescription) {
+      throw new Error('Please complete all required project fields.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const record: Record<string, unknown> = {
+      id,
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      title: cleanTitle,
+      description: cleanDescription,
+      status: 'New' as ProjectRequestStatus,
+      date: nowIso,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (auth.currentUser?.uid && ID_REGEX.test(auth.currentUser.uid)) {
+      record.userId = auth.currentUser.uid;
+    }
+    if (cleanTimeline) record.timeline = cleanTimeline;
+    if (cleanBudget) record.budget = cleanBudget;
+
+    try {
+      await setDoc(doc(db, 'customProjects', id), record);
+      return {
+        id,
+        userId: typeof record.userId === 'string' ? record.userId : undefined,
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        title: cleanTitle,
+        description: cleanDescription,
+        timeline: cleanTimeline || undefined,
+        budget: cleanBudget || undefined,
+        status: 'New',
+        date: nowIso,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  },
+
+  getCustomProjects: async (): Promise<CustomProjectRequest[]> => {
+    const path = 'customProjects';
+    try {
+      const q = query(collection(db, path), limit(100));
+      const snap = await getDocs(q);
+      const list = snap.docs.map((d) => {
+        const data = d.data();
+        const rawStatus = data.status;
+        const validStatuses: ProjectRequestStatus[] = ['New', 'Reviewed', 'Contacted', 'Completed', 'Archived'];
+        return {
+          id: d.id,
+          userId: typeof data.userId === 'string' ? data.userId : undefined,
+          name: clampStr(data.name, 120),
+          email: clampStr(data.email, 200),
+          phone: clampStr(data.phone, 30),
+          title: clampStr(data.title, 160),
+          description: clampStr(data.description, 2500),
+          timeline: typeof data.timeline === 'string' ? data.timeline : undefined,
+          budget: typeof data.budget === 'string' ? data.budget : undefined,
+          status: (validStatuses.includes(rawStatus) ? rawStatus : 'New') as ProjectRequestStatus,
+          date: clampStr(data.date, 40),
+        } as CustomProjectRequest;
+      });
+      return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  },
+
+  updateCustomProjectStatus: async (requestId: string, status: ProjectRequestStatus): Promise<void> => {
+    const path = `customProjects/${requestId}`;
+    try {
+      await updateDoc(doc(db, 'customProjects', requestId), {
+        status,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  deleteCustomProject: async (requestId: string): Promise<void> => {
+    const path = `customProjects/${requestId}`;
+    try {
+      await deleteDoc(doc(db, 'customProjects', requestId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
     }
   },
 

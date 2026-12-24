@@ -170,7 +170,8 @@ export const HomePage: React.FC<{
   onBuyNow: (p: Product) => void;
   onViewProduct: (p: Product) => void;
   onToggleWishlist: (p: Product) => void;
-}> = ({ products, wishlist, onAddToCart, onBuyNow, onViewProduct, onToggleWishlist }) => {
+  onOpenProjectInquiry?: () => void;
+}> = ({ products, wishlist, onAddToCart, onBuyNow, onViewProduct, onToggleWishlist, onOpenProjectInquiry }) => {
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('All');
@@ -562,6 +563,39 @@ export const HomePage: React.FC<{
           </div>
         )}
       </div>
+
+      {onOpenProjectInquiry && (
+        <section className="max-w-[1600px] mx-auto px-4 pt-6 md:pt-8">
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 md:p-10 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+            <div className="max-w-2xl">
+              <div className="text-xs font-semibold text-blue-700 mb-2">
+                Custom College Projects · Ready-Made &amp; Delivered
+              </div>
+              <h2 className="text-2xl md:text-3xl font-bold text-slate-900 tracking-tight leading-snug">
+                Have your own project plan or idea?
+              </h2>
+              <p className="text-sm md:text-base text-slate-600 mt-2 leading-relaxed">
+                Share your requirements, preferred components, and submission timeline. We review every brief, help finalize the hardware plan, and deliver ready-made college projects and electronics directly to you.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenProjectInquiry}
+                className="h-11 px-6 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors shadow-sm whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+              >
+                Describe Your Project
+              </button>
+              <Link
+                to="/ideas"
+                className="h-11 px-5 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold transition-colors flex items-center justify-center whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                Browse Project Ideas
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 };

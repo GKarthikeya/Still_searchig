@@ -35,6 +35,7 @@ service cloud.firestore {
     function isAdmin() {
       return isVerified() && (
         request.auth.token.email == 'gantalakarthikeya@gmail.com' ||
+        request.auth.token.email == 'stillsearching.in.db@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -146,8 +147,27 @@ service cloud.firestore {
 
     function isValidSettings(data) {
       return data.keys().hasAll(['adminPhone', 'updatedAt'])
-        && data.keys().hasOnly(['adminPhone', 'updatedAt'])
+        && data.keys().hasOnly(['adminPhone', 'contactEmail', 'updatedAt'])
         && data.adminPhone is string && data.adminPhone.size() <= 30
+        && (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 200))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomProject(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'phone', 'title', 'description', 'status', 'date', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'name', 'email', 'phone', 'title', 'description', 'timeline', 'budget', 'status', 'date', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && (!('userId' in data) || isValidId(data.userId))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 30
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 2500
+        && (!('timeline' in data) || (data.timeline is string && data.timeline.size() <= 60))
+        && (!('budget' in data) || (data.budget is string && data.budget.size() <= 60))
+        && data.status in ['New', 'Reviewed', 'Contacted', 'Completed', 'Archived']
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 40
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -316,10 +336,36 @@ service cloud.firestore {
         && isValidId(settingId)
         && isValidSettings(incoming())
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['adminPhone', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['adminPhone', 'contactEmail', 'updatedAt'])
         && isAdmin();
 
       allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // Custom College Project Inquiries (Write-Only Submission Dropbox, PII Admin-Isolated)
+    match /customProjects/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (isAdmin() || ('userId' in existing() && existing().userId == request.auth.uid));
+      allow list: if isAdmin();
+
+      allow create: if isValidId(requestId)
+        && isValidCustomProject(incoming())
+        && incoming().id == requestId
+        && incoming().status == 'New'
+        && (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(requestId)
+        && isValidCustomProject(incoming())
+        && incoming().id == existing().id
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isValidId(requestId) && isAdmin();
     }
   }
 }

@@ -74,6 +74,23 @@ export interface Order {
 
 export interface SiteSettings {
   adminPhone: string;
+  contactEmail?: string;
+}
+
+export type ProjectRequestStatus = 'New' | 'Reviewed' | 'Contacted' | 'Completed' | 'Archived';
+
+export interface CustomProjectRequest {
+  id: string;
+  userId?: string;
+  name: string;
+  email: string;
+  phone: string;
+  title: string;
+  description: string;
+  timeline?: string;
+  budget?: string;
+  status: ProjectRequestStatus;
+  date: string;
 }
 
 export interface Ad {
@@ -90,3 +107,5 @@ export interface Ad {
 
 export const ADMIN_PHONE_NUMBER = "919876543210"; // Default fallback
 export const PRIMARY_ADMIN_EMAIL = "gantalakarthikeya@gmail.com";
+export const OWNER_CONTACT_EMAIL = "stillsearching.in.db@gmail.com";
+export const OWNER_ADMIN_EMAILS = [PRIMARY_ADMIN_EMAIL, OWNER_CONTACT_EMAIL];

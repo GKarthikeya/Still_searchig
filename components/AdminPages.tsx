@@ -5,10 +5,13 @@ import {
   Category,
   OrderStatus,
   SiteSettings,
+  CustomProjectRequest,
+  ProjectRequestStatus,
   Ad,
   User,
   AdminRecord,
   PRIMARY_ADMIN_EMAIL,
+  OWNER_CONTACT_EMAIL,
 } from '../types';
 import { dataService } from '../services/dataService';
 
@@ -19,12 +22,13 @@ interface AdminProps {
   onNotify: (message: string, type: 'success' | 'error') => void;
 }
 
-type AdminTab = 'orders' | 'inventory' | 'ads' | 'users' | 'admins' | 'settings' | 'preview';
+type AdminTab = 'orders' | 'requests' | 'inventory' | 'ads' | 'users' | 'admins' | 'settings' | 'preview';
 
 export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, onRefresh, onNotify }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('orders');
   const [seeding, setSeeding] = useState(false);
   const [importingPrev, setImportingPrev] = useState(false);
+  const [requestsCount, setRequestsCount] = useState<number | undefined>(undefined);
 
   const nonCancelledOrders = orders.filter((o) => o.status !== 'Cancelled');
   const totalRevenue = nonCancelledOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
@@ -101,6 +105,7 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, onRefre
 
   const tabs: { id: AdminTab; label: string; count?: number }[] = [
     { id: 'orders', label: 'Orders', count: orders.length },
+    { id: 'requests', label: 'Project Requests', count: requestsCount },
     { id: 'inventory', label: 'Inventory', count: products.length },
     { id: 'ads', label: 'Ads' },
     { id: 'users', label: 'Users' },
@@ -229,6 +234,11 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, onRefre
             onDateChange={handleDateChange}
             onDeleteOrder={handleDeleteOrder}
           />
+        ) : activeTab === 'requests' ? (
+          <ProjectRequestsManager
+            onNotify={onNotify}
+            onCountChange={setRequestsCount}
+          />
         ) : activeTab === 'inventory' ? (
           <InventoryManager products={products} onUpdate={onRefresh} onNotify={onNotify} />
         ) : activeTab === 'ads' ? (
@@ -354,8 +364,225 @@ const StorefrontPreview: React.FC = () => {
   );
 };
 
+const ProjectRequestsManager: React.FC<{
+  onNotify: (m: string, t: 'success' | 'error') => void;
+  onCountChange: (count: number) => void;
+}> = ({ onNotify, onCountChange }) => {
+  const [requests, setRequests] = useState<CustomProjectRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filterStatus, setFilterStatus] = useState<'All' | ProjectRequestStatus>('All');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const loadRequests = async () => {
+    setLoading(true);
+    try {
+      const list = await dataService.getCustomProjects();
+      setRequests(list);
+      onCountChange(list.length);
+    } catch (err) {
+      console.error('Failed to load project requests:', err);
+      onNotify('Failed to load project requests', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadRequests();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleStatusUpdate = async (id: string, status: ProjectRequestStatus) => {
+    try {
+      await dataService.updateCustomProjectStatus(id, status);
+      setRequests((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+      onNotify(`Request marked as ${status}`, 'success');
+    } catch (err) {
+      console.error(err);
+      onNotify('Failed to update request status', 'error');
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await dataService.deleteCustomProject(id);
+      setRequests((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        onCountChange(next.length);
+        return next;
+      });
+      setConfirmDeleteId(null);
+      onNotify('Project request deleted', 'success');
+    } catch (err) {
+      console.error(err);
+      onNotify('Failed to delete project request', 'error');
+    }
+  };
+
+  const statusOptions: ProjectRequestStatus[] = ['New', 'Reviewed', 'Contacted', 'Completed', 'Archived'];
+  const filtered = filterStatus === 'All' ? requests : requests.filter((r) => r.status === filterStatus);
+
+  if (loading) {
+    return (
+      <div className="bg-white p-8 rounded-xl border border-slate-200 text-slate-500 text-sm">
+        Loading project requests...
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto no-scrollbar w-fit max-w-full">
+          {(['All', ...statusOptions] as const).map((st) => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setFilterStatus(st)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                filterStatus === st
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {st}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadRequests()}
+          className="px-4 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors self-start sm:self-auto"
+        >
+          Refresh
+        </button>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="bg-white p-12 rounded-xl border border-dashed border-slate-200 text-center text-slate-500 text-sm">
+          {filterStatus === 'All'
+            ? 'No custom project requests yet. Student submissions from the homepage window will appear here.'
+            : `No project requests with status "${filterStatus}".`}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {filtered.map((req) => {
+            const digitsPhone = req.phone.replace(/\D/g, '');
+            const whatsappHref = digitsPhone
+              ? `https://wa.me/${digitsPhone}?text=${encodeURIComponent(
+                  `Hi ${req.name}, thanks for sharing your project idea "${req.title}" with Still Searching. Let's discuss the details!`
+                )}`
+              : '';
+            const replyMailHref = `mailto:${encodeURIComponent(req.email)}?subject=${encodeURIComponent(
+              `Re: ${req.title} — Still Searching`
+            )}`;
+
+            return (
+              <div
+                key={req.id}
+                className="bg-white rounded-xl border border-slate-200 p-5 md:p-6 shadow-sm space-y-4"
+              >
+                <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1">
+                      <span className="font-mono tabular-nums">{req.id}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {new Date(req.date).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </span>
+                      {req.timeline && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{req.timeline}</span>
+                        </>
+                      )}
+                      {req.budget && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{req.budget}</span>
+                        </>
+                      )}
+                    </div>
+                    <h3 className="text-lg font-bold text-slate-900">{req.title}</h3>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      value={req.status}
+                      onChange={(e) => void handleStatusUpdate(req.id, e.target.value as ProjectRequestStatus)}
+                      aria-label={`Status for ${req.title}`}
+                      className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      {statusOptions.map((st) => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                    </select>
+                    {confirmDeleteId === req.id ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(req.id)}
+                        className="h-9 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors"
+                      >
+                        Confirm Delete
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(req.id)}
+                        className="h-9 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold transition-colors"
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <p className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-4">
+                  {req.description}
+                </p>
+
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
+                  <div className="text-sm text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="font-semibold text-slate-900">{req.name}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{req.email}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">{req.phone}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={replyMailHref}
+                      className="h-9 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center transition-colors"
+                    >
+                      Reply by Email
+                    </a>
+                    {whatsappHref && (
+                      <a
+                        href={whatsappHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-9 px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-semibold flex items-center justify-center transition-colors"
+                      >
+                        WhatsApp
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const SettingsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => void; onRefresh: () => Promise<void> }> = ({ onNotify, onRefresh }) => {
-  const [settings, setSettings] = useState<SiteSettings>({ adminPhone: '' });
+  const [settings, setSettings] = useState<SiteSettings>({ adminPhone: '', contactEmail: OWNER_CONTACT_EMAIL });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [sourceProjectId, setSourceProjectId] = useState('savvy-splice-k4flp');
@@ -422,7 +649,7 @@ const SettingsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') 
       <div className="bg-white p-6 md:p-8 rounded-xl border border-gray-200 shadow-sm">
         <h2 className="text-xl font-bold text-gray-900 mb-6">Store Configuration</h2>
         <form onSubmit={handleSubmit}>
-          <div className="mb-6">
+          <div className="mb-5">
             <label className="block text-sm font-semibold text-gray-700 mb-2">WhatsApp Support Number</label>
             <p className="text-xs text-gray-500 mb-2">Used for customer order-tracking links.</p>
             <input
@@ -431,6 +658,18 @@ const SettingsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') 
               maxLength={30}
               onChange={(e) => setSettings({ ...settings, adminPhone: e.target.value })}
               placeholder="e.g. 919876543210"
+            />
+          </div>
+          <div className="mb-6">
+            <label className="block text-sm font-semibold text-gray-700 mb-2">Project Inquiries Email</label>
+            <p className="text-xs text-gray-500 mb-2">Email address shown when students send custom college project descriptions.</p>
+            <input
+              type="email"
+              className="input-primary"
+              value={settings.contactEmail || ''}
+              maxLength={200}
+              onChange={(e) => setSettings({ ...settings, contactEmail: e.target.value })}
+              placeholder="e.g. stillsearching.in.db@gmail.com"
             />
           </div>
           <button type="submit" disabled={saving} className="btn-primary disabled:opacity-50">

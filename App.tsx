@@ -6,9 +6,10 @@ import { HomePage, ProductDetailPage, IdeasPage, CheckoutPage, LoginPage, Regist
 import { AdminDashboard } from './components/AdminPages';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BrandWordmark } from './components/BrandWordmark';
+import { ProjectInquiryWidget } from './components/ProjectInquiryWidget';
 import { dataService } from './services/dataService';
 import { auth } from './firebase';
-import { Product, CartItem, User, Order, Address } from './types';
+import { Product, CartItem, User, Order, Address, OWNER_CONTACT_EMAIL } from './types';
 
 // --- Notification Toast Component ---
 
@@ -229,7 +230,7 @@ const Navbar: React.FC<{
   );
 };
 
-const Footer = () => (
+const Footer: React.FC<{ onOpenProjectInquiry: () => void }> = ({ onOpenProjectInquiry }) => (
   <footer className="bg-white border-t border-gray-200 text-slate-600 py-10 mt-auto">
     <div className="max-w-[1600px] mx-auto px-4">
       <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8 text-center md:text-left">
@@ -252,9 +253,17 @@ const Footer = () => (
         <div>
           <h3 className="text-slate-900 font-bold mb-4">Support</h3>
           <ul className="space-y-2 text-sm">
-             <li><a href="#" className="hover:text-blue-600 transition">Contact Admin</a></li>
-             <li><a href="#" className="hover:text-blue-600 transition">Shipping Policy</a></li>
-             <li><a href="#" className="hover:text-blue-600 transition">Returns</a></li>
+             <li>
+               <button
+                 type="button"
+                 onClick={onOpenProjectInquiry}
+                 className="hover:text-blue-600 transition"
+               >
+                 Custom Project Request
+               </button>
+             </li>
+             <li><Link to="/ideas" className="hover:text-blue-600 transition">Project Guidance</Link></li>
+             <li><Link to="/orders" className="hover:text-blue-600 transition">Track Orders</Link></li>
           </ul>
         </div>
       </div>
@@ -397,6 +406,8 @@ const AppContent: React.FC = () => {
   const [wishlist, setWishlist] = useState<string[]>([]);
   const [verifyingEmail, setVerifyingEmail] = useState(false);
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [isInquiryOpen, setIsInquiryOpen] = useState(false);
+  const [contactEmail, setContactEmail] = useState(OWNER_CONTACT_EMAIL);
   const navigate = useNavigate();
   const location = useLocation();
   const isAdminView = location.pathname.startsWith('/admin');
@@ -441,6 +452,26 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     void loadProducts();
   }, [loadProducts]);
+
+  // Load owner contact email from store settings when signed in
+  useEffect(() => {
+    if (!user) {
+      setContactEmail(OWNER_CONTACT_EMAIL);
+      return;
+    }
+    let active = true;
+    dataService
+      .getSettings()
+      .then((s) => {
+        if (active && s.contactEmail) setContactEmail(s.contactEmail);
+      })
+      .catch(() => {
+        // Fallback silently to default owner email
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   // Firebase Auth readiness gate (with redirect completion and safety timeout)
   useEffect(() => {
@@ -770,6 +801,7 @@ const AppContent: React.FC = () => {
                 onBuyNow={handleBuyNow}
                 onViewProduct={handleViewProduct}
                 onToggleWishlist={handleToggleWishlist}
+                onOpenProjectInquiry={() => setIsInquiryOpen(true)}
             />
           } />
           <Route path="/product/:id" element={
@@ -857,7 +889,18 @@ const AppContent: React.FC = () => {
         )}
       </main>
 
-      {!isAdminView && <Footer />}
+      {!isAdminView && <Footer onOpenProjectInquiry={() => setIsInquiryOpen(true)} />}
+
+      {!isAdminView && (
+        <ProjectInquiryWidget
+          isOpen={isInquiryOpen}
+          onOpen={() => setIsInquiryOpen(true)}
+          onClose={() => setIsInquiryOpen(false)}
+          user={user}
+          contactEmail={contactEmail}
+          onNotify={notify}
+        />
+      )}
     </div>
   );
 };
