@@ -1,0 +1,343 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Private user account profile containing contact details, delivery address, and wishlist.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "User display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User verified email address.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"],
+          "description": "Display role; privilege enforcement relies on /admins and verified owner email."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional phone number.",
+          "maxLength": 30
+        },
+        "hostelBlock": {
+          "type": "string",
+          "description": "Optional default hostel block.",
+          "maxLength": 100
+        },
+        "address": {
+          "type": "object",
+          "description": "Optional single saved delivery address map."
+        },
+        "wishlist": {
+          "type": "array",
+          "description": "Bounded list of wishlisted product IDs (max 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "name", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Admin": {
+      "title": "Admin Assignment",
+      "description": "Trusted allowlist of administrator UIDs used by RBAC security rules.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Administrator Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Administrator email for display.",
+          "maxLength": 200
+        },
+        "label": {
+          "type": "string",
+          "description": "Optional display label or note.",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Electronics component, ready-made project, or tool listed in the storefront.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Product ID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Product title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "description": "Product description.",
+          "maxLength": 2000
+        },
+        "price": {
+          "type": "number",
+          "description": "Base price in INR."
+        },
+        "codFee": {
+          "type": "number",
+          "description": "Optional Cash on Delivery fee per unit."
+        },
+        "onlineFee": {
+          "type": "number",
+          "description": "Optional online payment fee/discount per unit."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Component", "Ready-made Project", "Tool"],
+          "description": "Product category."
+        },
+        "images": {
+          "type": "array",
+          "description": "Bounded list of product image URLs (1 to 10 items, max 2000 chars each)."
+        },
+        "stock": {
+          "type": "number",
+          "description": "Available stock count."
+        },
+        "specs": {
+          "type": "array",
+          "description": "Bounded list of specification bullet strings (max 20 items)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["id", "name", "description", "price", "category", "images", "stock", "specs", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order with line items, payment method, status, and delivery details.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Order ID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "UID of the user who placed the order.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "description": "Customer name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of ordered items (1 to 50 items)."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total payable amount in INR."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["COD", "ONLINE"],
+          "description": "Selected payment method."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Processing", "Shipped", "Delivered", "Cancelled"],
+          "description": "Order fulfillment status."
+        },
+        "date": {
+          "type": "string",
+          "description": "ISO date string when order was placed.",
+          "maxLength": 40
+        },
+        "deliveryAddress": {
+          "type": "object",
+          "description": "Delivery address map with fullName, hostelBlock, roomNumber, and phone."
+        },
+        "contactNumber": {
+          "type": "string",
+          "description": "Customer phone number.",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "expectedDeliveryDate": {
+          "type": "string",
+          "description": "ISO expected delivery date string.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["id", "userId", "userName", "items", "totalAmount", "paymentMethod", "status", "date", "deliveryAddress", "contactNumber", "createdAt", "updatedAt"]
+    },
+    "Ad": {
+      "title": "Store Banner Ad",
+      "description": "Homepage carousel banner ad managed by administrators.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Ad ID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Banner headline.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "quote": {
+          "type": "string",
+          "description": "Short subtitle quote.",
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "Banner body copy.",
+          "maxLength": 500
+        },
+        "cta": {
+          "type": "string",
+          "description": "Call-to-action button label.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "link": {
+          "type": "string",
+          "description": "Route, filter action, or URL.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "type": {
+          "type": "string",
+          "enum": ["gradient", "image", "video"],
+          "description": "Background media type."
+        },
+        "source": {
+          "type": "string",
+          "description": "Tailwind gradient classes or media URL.",
+          "maxLength": 2000
+        },
+        "icon": {
+          "type": "string",
+          "description": "Decorative emoji icon.",
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["id", "title", "quote", "description", "cta", "link", "type", "source", "icon", "createdAt", "updatedAt"]
+    },
+    "SiteSettings": {
+      "title": "Site Settings",
+      "description": "Storefront configuration including WhatsApp support phone number.",
+      "type": "object",
+      "properties": {
+        "adminPhone": {
+          "type": "string",
+          "description": "WhatsApp support number used in order tracking links.",
+          "maxLength": 30
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["adminPhone", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user profiles, delivery addresses, and wishlists isolated to owner or admin."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Trusted administrator UID allowlist managed only by existing admins."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Publicly readable product catalog managed exclusively by admins."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders readable by owner or admin; created as Pending by authenticated users."
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/Ad" },
+      "description": "Publicly readable homepage carousel ads managed exclusively by admins."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Store configuration readable by signed-in users and writable only by admins."
+    }
+  }
+}

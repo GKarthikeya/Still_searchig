@@ -1,0 +1,92 @@
+
+export enum Category {
+  COMPONENT = 'Component',
+  PROJECT = 'Ready-made Project',
+  TOOL = 'Tool'
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  codFee?: number;   // Extra charge for Cash on Delivery
+  onlineFee?: number; // Extra charge (or discount if negative) for Online Payment
+  category: Category;
+  images: string[];
+  stock: number;
+  specs: string[];
+}
+
+export interface CartItem extends Product {
+  quantity: number;
+}
+
+export interface OrderItem {
+  id: string;
+  name: string;
+  price: number;
+  quantity: number;
+  images: string[];
+}
+
+export interface Address {
+  fullName: string;
+  hostelBlock: string; // Line 1
+  roomNumber: string;  // Line 2
+  phone: string;
+}
+
+export interface User {
+  id: string;
+  uid?: string;
+  name: string;
+  email: string;
+  emailVerified?: boolean;
+  role: 'user' | 'admin';
+  phone?: string;
+  hostelBlock?: string;
+  address?: Address;
+  wishlist?: string[];
+}
+
+export interface AdminRecord {
+  uid: string;
+  email: string;
+  label?: string;
+}
+
+export type OrderStatus = 'Pending' | 'Processing' | 'Shipped' | 'Delivered' | 'Cancelled';
+
+export interface Order {
+  id: string;
+  userId: string;
+  userName: string;
+  items: OrderItem[];
+  totalAmount: number;
+  paymentMethod: 'COD' | 'ONLINE';
+  status: OrderStatus;
+  date: string;
+  deliveryAddress: Address;
+  contactNumber: string;
+  expectedDeliveryDate?: string;
+}
+
+export interface SiteSettings {
+  adminPhone: string;
+}
+
+export interface Ad {
+  id: string;
+  title: string;
+  quote: string;
+  description: string;
+  cta: string;
+  link: string; // URL path or filter action identifier
+  type: 'image' | 'video' | 'gradient';
+  source: string; // URL or tailwind gradient classes
+  icon: string;
+}
+
+export const ADMIN_PHONE_NUMBER = "919876543210"; // Default fallback
+export const PRIMARY_ADMIN_EMAIL = "gantalakarthikeya@gmail.com";
