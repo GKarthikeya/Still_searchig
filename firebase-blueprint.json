@@ -215,6 +215,22 @@
           "description": "ISO expected delivery date string.",
           "maxLength": 40
         },
+        "cancellationReason": {
+          "type": "string",
+          "description": "Optional reason provided when an order is cancelled.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "cancelledBy": {
+          "type": "string",
+          "enum": ["user", "admin"],
+          "description": "Who cancelled the order."
+        },
+        "cancelledAt": {
+          "type": "string",
+          "description": "ISO timestamp when the order was cancelled.",
+          "maxLength": 40
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -379,12 +395,28 @@
         },
         "status": {
           "type": "string",
-          "enum": ["New", "Reviewed", "Contacted", "Completed", "Archived"],
-          "description": "Admin follow-up status."
+          "enum": ["New", "Reviewed", "Contacted", "Completed", "Archived", "Cancelled"],
+          "description": "Admin follow-up status or user cancellation."
         },
         "date": {
           "type": "string",
           "description": "ISO timestamp string when request was submitted.",
+          "maxLength": 40
+        },
+        "cancellationReason": {
+          "type": "string",
+          "description": "Optional reason provided when a project request is cancelled.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "cancelledBy": {
+          "type": "string",
+          "enum": ["user", "admin"],
+          "description": "Who cancelled the project request."
+        },
+        "cancelledAt": {
+          "type": "string",
+          "description": "ISO timestamp when the project request was cancelled.",
           "maxLength": 40
         },
         "createdAt": {
@@ -399,6 +431,131 @@
         }
       },
       "required": ["id", "name", "email", "phone", "title", "description", "status", "date", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Verified Product Review",
+      "description": "Public customer review linked to a verified non-cancelled order. Contains no PII (no email, phone, or address).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Review ID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "description": "Reviewed product ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "description": "Verified non-cancelled order ID proving purchase.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Author Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "description": "Public reviewer display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Star rating from 1 to 5."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short review headline.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "comment": {
+          "type": "string",
+          "description": "Detailed review description.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "photoCount": {
+          "type": "integer",
+          "description": "Number of photos stored in the photos subcollection (0 to 4)."
+        },
+        "verifiedPurchase": {
+          "type": "boolean",
+          "description": "Always true on create; verified against /orders/{orderId}."
+        },
+        "date": {
+          "type": "string",
+          "description": "ISO timestamp string when review was posted.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["id", "productId", "orderId", "userId", "userName", "rating", "title", "comment", "photoCount", "verifiedPurchase", "date", "createdAt", "updatedAt"]
+    },
+    "ReviewPhoto": {
+      "title": "Review Photo",
+      "description": "Compressed customer-uploaded photo attached to a verified product review.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Photo ID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reviewId": {
+          "type": "string",
+          "description": "Parent review ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "description": "Reviewed product ID matching parent review.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Author Firebase Auth UID matching parent review.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "description": "Compressed JPEG/PNG/WEBP base64 data URL or HTTPS image URL (max 180000 chars).",
+          "minLength": 10,
+          "maxLength": 180000,
+          "pattern": "^(data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+|https://.+)$"
+        },
+        "order": {
+          "type": "integer",
+          "description": "Display order index (0 to 3)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["id", "reviewId", "productId", "userId", "dataUrl", "order", "createdAt"]
     }
   },
   "firestore": {
@@ -428,7 +585,15 @@
     },
     "/customProjects/{requestId}": {
       "schema": { "$ref": "#/entities/CustomProjectRequest" },
-      "description": "Student custom project requests; write-only submission for visitors with PII strictly readable/manageable by admins."
+      "description": "Student custom project requests; write-only submission for visitors, readable/cancellable by owning user, and fully manageable by admins."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Public verified-purchase product reviews with no PII; writable only by verified buyers referencing a non-cancelled order."
+    },
+    "/reviews/{reviewId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/ReviewPhoto" },
+      "description": "Compressed customer photos attached to verified product reviews (max 4 per review)."
     }
   }
 }

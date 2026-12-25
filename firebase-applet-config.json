@@ -1,12 +1,12 @@
 {
-  "projectId": "elevance-skills",
-  "appId": "1:1054626762544:web:27f3d031a80b03f5b102f5",
-  "apiKey": "AIzaSyAjv4eJrccm8HtAG2HxETDM1WtpeYcqnhU",
-  "authDomain": "elevance-skills.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-remixelectronics-1f5510d6-1280-4cbb-99db-d517db61852a",
-  "storageBucket": "elevance-skills.firebasestorage.app",
-  "messagingSenderId": "1054626762544",
+  "projectId": "gen-lang-client-0720471483",
+  "appId": "1:774911167584:web:ac9c1182d38d1fef714705",
+  "apiKey": "AIzaSyCS-i1xJ-Wc6y5KQMwSsDPm6x9dMtPHtwA",
+  "authDomain": "gen-lang-client-0720471483.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-stillsearchig-b9013f5b-ce7f-499a-8ad7-278848f2bd05",
+  "storageBucket": "gen-lang-client-0720471483.firebasestorage.app",
+  "messagingSenderId": "774911167584",
   "measurementId": "",
-  "oAuthClientId": "1054626762544-lsgt6silfgjnrllhkoi7asu9g23t1u03.apps.googleusercontent.com",
+  "oAuthClientId": "774911167584-f25bs01jv03ko3b47aohmgeo9k8psmoe.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

@@ -14,36 +14,48 @@ import {
   OWNER_CONTACT_EMAIL,
 } from '../types';
 import { dataService } from '../services/dataService';
+import { toWhatsAppDigits, validateIndianMobile } from '../utils/phoneValidation';
+import {
+  CancelReasonModal,
+  ADMIN_ORDER_CANCEL_REASONS,
+  ADMIN_PROJECT_CANCEL_REASONS,
+} from './CancelReasonModal';
 
 interface AdminProps {
   products: Product[];
   orders: Order[];
+  customProjects?: CustomProjectRequest[];
   onRefresh: () => Promise<void>;
   onNotify: (message: string, type: 'success' | 'error') => void;
 }
 
 type AdminTab = 'orders' | 'requests' | 'inventory' | 'ads' | 'users' | 'admins' | 'settings' | 'preview';
 
-export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, onRefresh, onNotify }) => {
+export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, customProjects = [], onRefresh, onNotify }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('orders');
   const [seeding, setSeeding] = useState(false);
   const [importingPrev, setImportingPrev] = useState(false);
-  const [requestsCount, setRequestsCount] = useState<number | undefined>(undefined);
 
   const nonCancelledOrders = orders.filter((o) => o.status !== 'Cancelled');
+  const cancelledOrdersCount = orders.filter((o) => o.status === 'Cancelled').length;
   const totalRevenue = nonCancelledOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
   const pendingCount = orders.filter((o) => o.status === 'Pending').length;
   const deliveredCount = orders.filter((o) => o.status === 'Delivered').length;
   const lowStockCount = products.filter((p) => p.stock <= 5).length;
 
-  const handleStatusChange = async (orderId: string, newStatus: OrderStatus) => {
+  const handleStatusChange = async (
+    orderId: string,
+    newStatus: OrderStatus,
+    cancellationReason?: string
+  ) => {
     try {
-      await dataService.updateOrderStatus(orderId, newStatus);
+      await dataService.updateOrderStatus(orderId, newStatus, cancellationReason, 'admin');
       await onRefresh();
       onNotify(`Order status updated to ${newStatus}`, 'success');
     } catch (err) {
       console.error(err);
       onNotify('Failed to update order status', 'error');
+      throw err;
     }
   };
 
@@ -105,7 +117,7 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, onRefre
 
   const tabs: { id: AdminTab; label: string; count?: number }[] = [
     { id: 'orders', label: 'Orders', count: orders.length },
-    { id: 'requests', label: 'Project Requests', count: requestsCount },
+    { id: 'requests', label: 'Project Requests', count: customProjects.length },
     { id: 'inventory', label: 'Inventory', count: products.length },
     { id: 'ads', label: 'Ads' },
     { id: 'users', label: 'Users' },
@@ -174,8 +186,11 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, onRefre
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Orders</div>
             <div className="mt-2 text-2xl font-extrabold text-slate-900">{orders.length}</div>
-            <div className={`mt-1 text-xs font-medium ${pendingCount > 0 ? 'text-amber-600' : 'text-slate-500'}`}>
-              {pendingCount} pending
+            <div className="mt-1 text-xs text-slate-500">
+              {pendingCount > 0 ? <span className="text-amber-600 font-medium">{pendingCount} pending</span> : '0 pending'}
+              {cancelledOrdersCount > 0 && (
+                <span className="text-red-600 font-medium"> · {cancelledOrdersCount} cancelled</span>
+              )}
             </div>
           </div>
 
@@ -233,11 +248,13 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, onRefre
             onStatusChange={handleStatusChange}
             onDateChange={handleDateChange}
             onDeleteOrder={handleDeleteOrder}
+            onRefresh={onRefresh}
           />
         ) : activeTab === 'requests' ? (
           <ProjectRequestsManager
+            requests={customProjects}
+            onRefresh={onRefresh}
             onNotify={onNotify}
-            onCountChange={setRequestsCount}
           />
         ) : activeTab === 'inventory' ? (
           <InventoryManager products={products} onUpdate={onRefresh} onNotify={onNotify} />
@@ -365,52 +382,45 @@ const StorefrontPreview: React.FC = () => {
 };
 
 const ProjectRequestsManager: React.FC<{
+  requests: CustomProjectRequest[];
+  onRefresh: () => Promise<void>;
   onNotify: (m: string, t: 'success' | 'error') => void;
-  onCountChange: (count: number) => void;
-}> = ({ onNotify, onCountChange }) => {
-  const [requests, setRequests] = useState<CustomProjectRequest[]>([]);
-  const [loading, setLoading] = useState(true);
+}> = ({ requests, onRefresh, onNotify }) => {
+  const [refreshing, setRefreshing] = useState(false);
   const [filterStatus, setFilterStatus] = useState<'All' | ProjectRequestStatus>('All');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<CustomProjectRequest | null>(null);
 
-  const loadRequests = async () => {
-    setLoading(true);
+  const handleManualRefresh = async () => {
+    setRefreshing(true);
     try {
-      const list = await dataService.getCustomProjects();
-      setRequests(list);
-      onCountChange(list.length);
+      await onRefresh();
     } catch (err) {
-      console.error('Failed to load project requests:', err);
-      onNotify('Failed to load project requests', 'error');
+      console.error('Failed to refresh project requests:', err);
+      onNotify('Failed to refresh project requests', 'error');
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
   };
 
-  useEffect(() => {
-    void loadRequests();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleStatusUpdate = async (id: string, status: ProjectRequestStatus) => {
+  const handleStatusUpdate = async (
+    id: string,
+    status: ProjectRequestStatus,
+    cancellationReason?: string
+  ) => {
     try {
-      await dataService.updateCustomProjectStatus(id, status);
-      setRequests((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+      await dataService.updateCustomProjectStatus(id, status, cancellationReason, 'admin');
       onNotify(`Request marked as ${status}`, 'success');
     } catch (err) {
       console.error(err);
       onNotify('Failed to update request status', 'error');
+      throw err;
     }
   };
 
   const handleDelete = async (id: string) => {
     try {
       await dataService.deleteCustomProject(id);
-      setRequests((prev) => {
-        const next = prev.filter((r) => r.id !== id);
-        onCountChange(next.length);
-        return next;
-      });
       setConfirmDeleteId(null);
       onNotify('Project request deleted', 'success');
     } catch (err) {
@@ -419,42 +429,52 @@ const ProjectRequestsManager: React.FC<{
     }
   };
 
-  const statusOptions: ProjectRequestStatus[] = ['New', 'Reviewed', 'Contacted', 'Completed', 'Archived'];
-  const filtered = filterStatus === 'All' ? requests : requests.filter((r) => r.status === filterStatus);
+  const formatDateSafe = (dateStr: string) => {
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return dateStr || 'N/A';
+    return parsed.toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
 
-  if (loading) {
-    return (
-      <div className="bg-white p-8 rounded-xl border border-slate-200 text-slate-500 text-sm">
-        Loading project requests...
-      </div>
-    );
-  }
+  const statusOptions: ProjectRequestStatus[] = ['New', 'Reviewed', 'Contacted', 'Completed', 'Archived', 'Cancelled'];
+  const filtered = filterStatus === 'All' ? requests : requests.filter((r) => r.status === filterStatus);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto no-scrollbar w-fit max-w-full">
-          {(['All', ...statusOptions] as const).map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setFilterStatus(st)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
-                filterStatus === st
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {st}
-            </button>
-          ))}
+          {(['All', ...statusOptions] as const).map((st) => {
+            const count = st === 'All' ? requests.length : requests.filter((r) => r.status === st).length;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setFilterStatus(st)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                  filterStatus === st
+                    ? st === 'Cancelled'
+                      ? 'bg-red-600 text-white shadow-sm'
+                      : 'bg-white text-slate-900 shadow-sm'
+                    : st === 'Cancelled' && count > 0
+                      ? 'text-red-600 hover:text-red-700'
+                      : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {st}{count > 0 ? ` (${count})` : ''}
+              </button>
+            );
+          })}
         </div>
         <button
           type="button"
-          onClick={() => void loadRequests()}
-          className="px-4 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors self-start sm:self-auto"
+          onClick={() => void handleManualRefresh()}
+          disabled={refreshing}
+          className="px-4 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors self-start sm:self-auto disabled:opacity-50"
         >
-          Refresh
+          {refreshing ? 'Refreshing...' : 'Refresh'}
         </button>
       </div>
 
@@ -467,9 +487,9 @@ const ProjectRequestsManager: React.FC<{
       ) : (
         <div className="space-y-4">
           {filtered.map((req) => {
-            const digitsPhone = req.phone.replace(/\D/g, '');
-            const whatsappHref = digitsPhone
-              ? `https://wa.me/${digitsPhone}?text=${encodeURIComponent(
+            const waDigits = toWhatsAppDigits(req.phone);
+            const whatsappHref = waDigits
+              ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
                   `Hi ${req.name}, thanks for sharing your project idea "${req.title}" with Still Searching. Let's discuss the details!`
                 )}`
               : '';
@@ -480,20 +500,16 @@ const ProjectRequestsManager: React.FC<{
             return (
               <div
                 key={req.id}
-                className="bg-white rounded-xl border border-slate-200 p-5 md:p-6 shadow-sm space-y-4"
+                className={`bg-white rounded-xl border p-5 md:p-6 shadow-sm space-y-4 ${
+                  req.status === 'Cancelled' ? 'border-red-200 bg-red-50/15' : 'border-slate-200'
+                }`}
               >
                 <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1">
                       <span className="font-mono tabular-nums">{req.id}</span>
                       <span aria-hidden="true">·</span>
-                      <span>
-                        {new Date(req.date).toLocaleDateString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
-                      </span>
+                      <span>{formatDateSafe(req.date)}</span>
                       {req.timeline && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -507,15 +523,33 @@ const ProjectRequestsManager: React.FC<{
                         </>
                       )}
                     </div>
-                    <h3 className="text-lg font-bold text-slate-900">{req.title}</h3>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-lg font-bold text-slate-900">{req.title}</h3>
+                      {req.status === 'Cancelled' && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide bg-red-100 text-red-700 border border-red-200">
+                          Cancelled
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
                     <select
                       value={req.status}
-                      onChange={(e) => void handleStatusUpdate(req.id, e.target.value as ProjectRequestStatus)}
+                      onChange={(e) => {
+                        const next = e.target.value as ProjectRequestStatus;
+                        if (next === 'Cancelled') {
+                          setCancelTarget(req);
+                        } else {
+                          void handleStatusUpdate(req.id, next).catch(() => {});
+                        }
+                      }}
                       aria-label={`Status for ${req.title}`}
-                      className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      className={`h-9 px-3 rounded-lg border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                        req.status === 'Cancelled'
+                          ? 'border-red-300 bg-red-50 text-red-700'
+                          : 'border-slate-300 bg-white text-slate-800'
+                      }`}
                     >
                       {statusOptions.map((st) => (
                         <option key={st} value={st}>{st}</option>
@@ -540,6 +574,23 @@ const ProjectRequestsManager: React.FC<{
                     )}
                   </div>
                 </div>
+
+                {req.status === 'Cancelled' && (
+                  <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800 space-y-1">
+                    <div className="font-bold">
+                      Cancelled by {req.cancelledBy === 'user' ? 'Student' : req.cancelledBy === 'admin' ? 'Admin' : 'User'}
+                      {req.cancelledAt && !Number.isNaN(new Date(req.cancelledAt).getTime()) && (
+                        <span className="font-normal text-red-600 ml-2">
+                          · {new Date(req.cancelledAt).toLocaleString('en-IN')}
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <span className="font-semibold">Reason:</span>{' '}
+                      {req.cancellationReason || 'No reason provided.'}
+                    </div>
+                  </div>
+                )}
 
                 <p className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-4">
                   {req.description}
@@ -577,6 +628,20 @@ const ProjectRequestsManager: React.FC<{
           })}
         </div>
       )}
+
+      <CancelReasonModal
+        isOpen={Boolean(cancelTarget)}
+        title={`Cancel "${cancelTarget?.title || 'Project'}"`}
+        subtitle="Record the reason for cancelling this project request. The student will also see this status and reason."
+        reasons={ADMIN_PROJECT_CANCEL_REASONS}
+        keepLabel="Keep Request"
+        confirmLabel="Cancel Project"
+        onClose={() => setCancelTarget(null)}
+        onConfirm={async (reason) => {
+          if (!cancelTarget) return;
+          await handleStatusUpdate(cancelTarget.id, 'Cancelled', reason);
+        }}
+      />
     </div>
   );
 };
@@ -610,9 +675,16 @@ const SettingsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const phoneCheck = validateIndianMobile(settings.adminPhone);
+    if (!phoneCheck.valid) {
+      onNotify(phoneCheck.error || 'Please enter a valid 10-digit Indian WhatsApp number.', 'error');
+      return;
+    }
     setSaving(true);
     try {
-      await dataService.saveSettings(settings);
+      const normalized = { ...settings, adminPhone: `91${phoneCheck.digits}` };
+      await dataService.saveSettings(normalized);
+      setSettings(normalized);
       onNotify('Settings saved to database', 'success');
     } catch (err) {
       console.error(err);
@@ -1135,20 +1207,33 @@ const AdsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => vo
 
 const OrdersTable: React.FC<{
   orders: Order[];
-  onStatusChange: (id: string, s: OrderStatus) => void;
+  onStatusChange: (id: string, s: OrderStatus, cancellationReason?: string) => Promise<void>;
   onDateChange: (id: string, d: string) => void;
   onDeleteOrder: (id: string) => void;
-}> = ({ orders, onStatusChange, onDateChange, onDeleteOrder }) => {
+  onRefresh: () => Promise<void>;
+}> = ({ orders, onStatusChange, onDateChange, onDeleteOrder, onRefresh }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleManualRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const filteredOrders = orders.filter((order) => {
     const query = searchTerm.toLowerCase();
     const matchesSearch =
       order.id.toLowerCase().includes(query) ||
       order.userName.toLowerCase().includes(query) ||
-      (order.contactNumber || '').toLowerCase().includes(query);
+      (order.contactNumber || '').toLowerCase().includes(query) ||
+      (order.cancellationReason || '').toLowerCase().includes(query);
     const matchesStatus = statusFilter === 'All' || order.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
@@ -1172,7 +1257,7 @@ const OrdersTable: React.FC<{
             <input
               type="text"
               className="input-primary pl-10"
-              placeholder="Search order ID, customer, or phone..."
+              placeholder="Search order ID, customer, phone, or reason..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
@@ -1191,8 +1276,18 @@ const OrdersTable: React.FC<{
             <option value="Cancelled">Cancelled</option>
           </select>
         </div>
-        <div className="text-sm text-gray-500 font-medium whitespace-nowrap">
-          {filteredOrders.length} {filteredOrders.length === 1 ? 'order' : 'orders'}
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="text-sm text-gray-500 font-medium whitespace-nowrap">
+            {filteredOrders.length} {filteredOrders.length === 1 ? 'order' : 'orders'}
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleManualRefresh()}
+            disabled={refreshing}
+            className="px-3.5 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
+          >
+            {refreshing ? 'Refreshing...' : 'Refresh'}
+          </button>
         </div>
       </div>
       <div className="overflow-x-auto">
@@ -1208,8 +1303,9 @@ const OrdersTable: React.FC<{
           <tbody className="bg-white divide-y divide-gray-200">
             {filteredOrders.map((order) => {
               const addressStr = formatAddress(order.deliveryAddress);
+              const waDigits = toWhatsAppDigits(order.contactNumber);
               return (
-                <tr key={order.id} className="hover:bg-gray-50 transition-colors">
+                <tr key={order.id} className={order.status === 'Cancelled' ? 'bg-red-50/20 hover:bg-red-50/40 transition-colors' : 'hover:bg-gray-50 transition-colors'}>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="text-sm font-bold text-gray-900">#{order.id.slice(-6)}</div>
                     <div className="text-sm text-gray-600">{order.userName}</div>
@@ -1219,10 +1315,10 @@ const OrdersTable: React.FC<{
                       {addressStr}
                     </div>
                   </td>
-                  <td className="px-6 py-4 min-w-[200px]">
+                  <td className="px-6 py-4 min-w-[220px]">
                     <ul className="list-disc list-inside text-sm text-gray-600">
                       {order.items.map((i) => (
-                        <li key={i.id} className="truncate max-w-[200px]">
+                        <li key={i.id} className="truncate max-w-[220px]">
                           {i.name} <span className="text-gray-400">x{i.quantity}</span>
                         </li>
                       ))}
@@ -1231,13 +1327,36 @@ const OrdersTable: React.FC<{
                       Total: ₹{order.totalAmount}{' '}
                       <span className="text-xs font-normal text-gray-500">({order.paymentMethod})</span>
                     </div>
+                    {order.status === 'Cancelled' && (
+                      <div className="mt-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 max-w-xs whitespace-normal">
+                        <div className="font-bold">
+                          Cancelled by {order.cancelledBy === 'user' ? 'Customer' : order.cancelledBy === 'admin' ? 'Admin' : 'User'}
+                        </div>
+                        <div className="mt-0.5">
+                          <span className="font-semibold">Reason:</span>{' '}
+                          {order.cancellationReason || 'No reason provided.'}
+                        </div>
+                        {order.cancelledAt && !Number.isNaN(new Date(order.cancelledAt).getTime()) && (
+                          <div className="mt-0.5 text-[11px] text-red-600/80">
+                            {new Date(order.cancelledAt).toLocaleString('en-IN')}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="mb-2">
                       <span className="text-xs font-bold text-gray-500 uppercase block mb-1">Status</span>
                       <select
                         value={order.status}
-                        onChange={(e) => onStatusChange(order.id, e.target.value as OrderStatus)}
+                        onChange={(e) => {
+                          const next = e.target.value as OrderStatus;
+                          if (next === 'Cancelled') {
+                            setCancelTarget(order);
+                          } else {
+                            void onStatusChange(order.id, next).catch(() => {});
+                          }
+                        }}
                         className={`text-xs font-bold py-1 px-2 rounded border focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer ${
                           order.status === 'Delivered'
                             ? 'bg-green-50 text-green-700 border-green-200'
@@ -1257,28 +1376,36 @@ const OrdersTable: React.FC<{
                         <option value="Cancelled">Cancelled</option>
                       </select>
                     </div>
-                    <div>
-                      <span className="text-xs font-bold text-gray-500 uppercase block mb-1">Expected Delivery</span>
-                      <input
-                        type="date"
-                        className="text-xs border border-gray-300 rounded px-2 py-1"
-                        value={order.expectedDeliveryDate ? order.expectedDeliveryDate.split('T')[0] : ''}
-                        onChange={(e) => {
-                          if (e.target.value) onDateChange(order.id, new Date(e.target.value).toISOString());
-                        }}
-                      />
-                    </div>
+                    {order.status !== 'Cancelled' ? (
+                      <div>
+                        <span className="text-xs font-bold text-gray-500 uppercase block mb-1">Expected Delivery</span>
+                        <input
+                          type="date"
+                          className="text-xs border border-gray-300 rounded px-2 py-1"
+                          value={order.expectedDeliveryDate ? order.expectedDeliveryDate.split('T')[0] : ''}
+                          onChange={(e) => {
+                            if (e.target.value) onDateChange(order.id, new Date(e.target.value).toISOString());
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="text-xs text-red-600 font-semibold">
+                        Delivery halted
+                      </div>
+                    )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="flex flex-col gap-2">
-                      <a
-                        href={`https://wa.me/${encodeURIComponent(order.contactNumber.replace(/\D/g, ''))}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-green-600 hover:bg-green-50 px-3 py-1.5 rounded text-xs font-bold border border-green-200 inline-flex items-center justify-center gap-1"
-                      >
-                        Chat
-                      </a>
+                      {waDigits && (
+                        <a
+                          href={`https://wa.me/${waDigits}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-green-600 hover:bg-green-50 px-3 py-1.5 rounded text-xs font-bold border border-green-200 inline-flex items-center justify-center gap-1"
+                        >
+                          Chat
+                        </a>
+                      )}
                       {confirmDeleteId === order.id ? (
                         <button
                           onClick={() => {
@@ -1314,6 +1441,20 @@ const OrdersTable: React.FC<{
           </tbody>
         </table>
       </div>
+
+      <CancelReasonModal
+        isOpen={Boolean(cancelTarget)}
+        title={`Cancel Order #${cancelTarget?.id.slice(-6) || ''}`}
+        subtitle="Record the reason for cancelling this order. The customer will also see this status and reason."
+        reasons={ADMIN_ORDER_CANCEL_REASONS}
+        keepLabel="Keep Order"
+        confirmLabel="Cancel Order"
+        onClose={() => setCancelTarget(null)}
+        onConfirm={async (reason) => {
+          if (!cancelTarget) return;
+          await onStatusChange(cancelTarget.id, 'Cancelled', reason);
+        }}
+      />
     </div>
   );
 };

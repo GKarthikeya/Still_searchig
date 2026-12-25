@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { User, CustomProjectRequest, OWNER_CONTACT_EMAIL } from '../types';
 import { dataService } from '../services/dataService';
+import { validateIndianMobile } from '../utils/phoneValidation';
 
 interface ProjectInquiryWidgetProps {
   isOpen: boolean;
@@ -16,14 +18,6 @@ const TIMELINE_OPTIONS = [
   '1–2 weeks',
   '2–4 weeks',
   'Flexible',
-];
-
-const BUDGET_OPTIONS = [
-  'Under ₹1,000',
-  '₹1,000 – ₹2,500',
-  '₹2,500 – ₹5,000',
-  '₹5,000+',
-  'Not sure yet',
 ];
 
 const DESCRIPTION_MAX = 2500;
@@ -46,7 +40,6 @@ function buildMailtoHref(
     `Phone / WhatsApp: ${req.phone}`,
   ];
   if (req.timeline) lines.push(`Preferred Timeline: ${req.timeline}`);
-  if (req.budget) lines.push(`Estimated Budget: ${req.budget}`);
   lines.push('', 'Project Description:', req.description, '', 'Please contact me to discuss details and pricing.');
 
   const body = lines.join('\n');
@@ -62,7 +55,6 @@ function buildCopyText(req: CustomProjectRequest): string {
     `Phone / WhatsApp: ${req.phone}`,
   ];
   if (req.timeline) lines.push(`Timeline: ${req.timeline}`);
-  if (req.budget) lines.push(`Budget: ${req.budget}`);
   lines.push('', 'Description:', req.description);
   return lines.join('\n');
 }
@@ -83,7 +75,6 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [timeline, setTimeline] = useState('');
-  const [budget, setBudget] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittedRequest, setSubmittedRequest] = useState<CustomProjectRequest | null>(null);
@@ -120,8 +111,9 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
       setErrorMsg('Please enter a valid email address.');
       return;
     }
-    if (!trimmedPhone || trimmedPhone.length < 7) {
-      setErrorMsg('Please enter a valid phone or WhatsApp number.');
+    const phoneCheck = validateIndianMobile(trimmedPhone);
+    if (!phoneCheck.valid) {
+      setErrorMsg(phoneCheck.error || 'Please enter a valid 10-digit Indian mobile number.');
       return;
     }
     if (!trimmedTitle) {
@@ -138,17 +130,15 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
       const saved = await dataService.submitCustomProject({
         name: trimmedName,
         email: trimmedEmail,
-        phone: trimmedPhone,
+        phone: phoneCheck.normalized,
         title: trimmedTitle,
         description: trimmedDescription,
         timeline: timeline || undefined,
-        budget: budget || undefined,
       });
       setSubmittedRequest(saved);
       setTitle('');
       setDescription('');
       setTimeline('');
-      setBudget('');
       onNotify('Your project details were saved. You can also send a copy by email.', 'success');
     } catch (err) {
       console.error('Failed to submit custom project request:', err);
@@ -185,10 +175,9 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
     title: title.trim() || 'Custom College Project',
     description: description.trim(),
     timeline: timeline || undefined,
-    budget: budget || undefined,
     status: 'New',
     date: new Date().toISOString(),
-  }), [name, email, phone, title, description, timeline, budget]);
+  }), [name, email, phone, title, description, timeline]);
 
   const mailtoHref = submittedRequest
     ? buildMailtoHref(recipientEmail, submittedRequest)
@@ -197,12 +186,12 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
   // Floating launcher button when collapsed
   if (!isOpen) {
     return (
-      <div className="fixed bottom-4 right-4 md:bottom-6 md:right-6 z-40">
+      <div className="fixed bottom-4 right-4 md:bottom-6 md:right-6 z-40 pb-[env(safe-area-inset-bottom)] pr-[env(safe-area-inset-right)] animate-fade-in">
         <button
           type="button"
           onClick={onOpen}
           aria-label="Share your custom project idea"
-          className="h-11 md:h-12 px-4 md:px-5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold shadow-lg hover:shadow-xl transition-all duration-150 flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 active:scale-[0.98]"
+          className="h-11 md:h-12 px-4 md:px-5 rounded-full bg-slate-900/85 hover:bg-slate-900 backdrop-blur-lg backdrop-saturate-150 border border-white/15 text-white text-sm font-semibold shadow-lg hover:shadow-xl transition-all duration-200 flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 active:scale-[0.96] hover:-translate-y-0.5"
         >
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -228,10 +217,10 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
     <aside
       role="dialog"
       aria-label="Custom Project Request"
-      className="fixed bottom-3 right-3 left-3 sm:left-auto sm:bottom-6 sm:right-6 sm:w-[420px] max-h-[86vh] z-50 bg-white border border-slate-200 rounded-xl shadow-2xl flex flex-col overflow-hidden animate-slide-up"
+      className="fixed bottom-3 right-3 left-3 sm:left-auto sm:bottom-6 sm:right-6 sm:w-[420px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] z-50 bg-white/90 backdrop-blur-xl backdrop-saturate-150 border border-white/70 ring-1 ring-slate-900/10 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-panel-enter"
     >
       {/* Header */}
-      <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-4 bg-white shrink-0">
+      <div className="px-5 py-4 border-b border-slate-200/70 flex items-start justify-between gap-4 bg-white/60 backdrop-blur-md shrink-0">
         <div className="min-w-0">
           <h2 className="text-base font-bold text-slate-900 leading-tight">
             Share Your Project Idea
@@ -246,7 +235,7 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
             onClick={onClose}
             aria-label="Minimize project window"
             title="Minimize"
-            className="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="w-9 h-9 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-900/5 active:scale-95 flex items-center justify-center transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
               <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12h-15" />
@@ -261,7 +250,7 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
             }}
             aria-label="Close project window"
             title="Close"
-            className="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="w-9 h-9 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-900/5 active:scale-95 flex items-center justify-center transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -297,11 +286,9 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
                 <div className="text-xs text-slate-500">Project</div>
                 <div className="font-semibold text-slate-900 mt-0.5">{submittedRequest.title}</div>
               </div>
-              {(submittedRequest.timeline || submittedRequest.budget) && (
-                <div className="flex items-center gap-2 text-xs text-slate-600 pt-1">
-                  {submittedRequest.timeline && <span>{submittedRequest.timeline}</span>}
-                  {submittedRequest.timeline && submittedRequest.budget && <span aria-hidden="true">·</span>}
-                  {submittedRequest.budget && <span>{submittedRequest.budget}</span>}
+              {submittedRequest.timeline && (
+                <div className="text-xs text-slate-600 pt-1">
+                  Timeline: {submittedRequest.timeline}
                 </div>
               )}
             </div>
@@ -332,6 +319,16 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
               >
                 Submit another project idea
               </button>
+
+              {user && (
+                <Link
+                  to="/orders"
+                  onClick={onClose}
+                  className="block w-full text-center py-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700 transition-colors"
+                >
+                  Track or cancel in Orders &amp; Projects
+                </Link>
+              )}
             </div>
           </div>
         ) : (
@@ -385,13 +382,14 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
 
               <div>
                 <label htmlFor="cpr-phone" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Phone / WhatsApp
+                  Indian Mobile / WhatsApp
                 </label>
                 <input
                   id="cpr-phone"
                   type="tel"
+                  inputMode="tel"
                   required
-                  maxLength={30}
+                  maxLength={18}
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="+91 98765 43210"
@@ -437,40 +435,21 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="cpr-timeline" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Timeline <span className="font-normal text-slate-400">(optional)</span>
-                </label>
-                <select
-                  id="cpr-timeline"
-                  value={timeline}
-                  onChange={(e) => setTimeline(e.target.value)}
-                  className="input-primary !py-2.5 !px-3 !text-sm"
-                >
-                  <option value="">Select</option>
-                  {TIMELINE_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="cpr-budget" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Budget <span className="font-normal text-slate-400">(optional)</span>
-                </label>
-                <select
-                  id="cpr-budget"
-                  value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
-                  className="input-primary !py-2.5 !px-3 !text-sm"
-                >
-                  <option value="">Select</option>
-                  {BUDGET_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
-                  ))}
-                </select>
-              </div>
+            <div>
+              <label htmlFor="cpr-timeline" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Preferred Timeline <span className="font-normal text-slate-400">(optional)</span>
+              </label>
+              <select
+                id="cpr-timeline"
+                value={timeline}
+                onChange={(e) => setTimeline(e.target.value)}
+                className="input-primary !py-2.5 !px-3.5 !text-sm"
+              >
+                <option value="">Select timeline</option>
+                {TIMELINE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+              </select>
             </div>
 
             <button

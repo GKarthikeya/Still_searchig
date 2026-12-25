@@ -57,6 +57,7 @@ export interface AdminRecord {
 }
 
 export type OrderStatus = 'Pending' | 'Processing' | 'Shipped' | 'Delivered' | 'Cancelled';
+export type CancelledBy = 'user' | 'admin';
 
 export interface Order {
   id: string;
@@ -70,6 +71,9 @@ export interface Order {
   deliveryAddress: Address;
   contactNumber: string;
   expectedDeliveryDate?: string;
+  cancellationReason?: string;
+  cancelledBy?: CancelledBy;
+  cancelledAt?: string;
 }
 
 export interface SiteSettings {
@@ -77,7 +81,7 @@ export interface SiteSettings {
   contactEmail?: string;
 }
 
-export type ProjectRequestStatus = 'New' | 'Reviewed' | 'Contacted' | 'Completed' | 'Archived';
+export type ProjectRequestStatus = 'New' | 'Reviewed' | 'Contacted' | 'Completed' | 'Archived' | 'Cancelled';
 
 export interface CustomProjectRequest {
   id: string;
@@ -91,6 +95,9 @@ export interface CustomProjectRequest {
   budget?: string;
   status: ProjectRequestStatus;
   date: string;
+  cancellationReason?: string;
+  cancelledBy?: CancelledBy;
+  cancelledAt?: string;
 }
 
 export interface Ad {
@@ -105,7 +112,38 @@ export interface Ad {
   icon: string;
 }
 
+export interface ReviewPhoto {
+  id: string;
+  reviewId: string;
+  productId: string;
+  userId: string;
+  dataUrl: string;
+  order: number;
+}
+
+export interface Review {
+  id: string;
+  productId: string;
+  orderId: string;
+  userId: string;
+  userName: string;
+  rating: number; // 1 to 5
+  title: string;
+  comment: string;
+  photoCount: number;
+  verifiedPurchase: boolean;
+  date: string;
+  photos?: ReviewPhoto[];
+}
+
+export interface ProductRatingSummary {
+  average: number;
+  count: number;
+}
+
 export const ADMIN_PHONE_NUMBER = "919876543210"; // Default fallback
 export const PRIMARY_ADMIN_EMAIL = "gantalakarthikeya@gmail.com";
 export const OWNER_CONTACT_EMAIL = "stillsearching.in.db@gmail.com";
 export const OWNER_ADMIN_EMAILS = [PRIMARY_ADMIN_EMAIL, OWNER_CONTACT_EMAIL];
+export const STORE_UPI_ID = "9010115720-3@ibl";
+export const STORE_UPI_PAYEE_NAME = "Gantala Karthikeya";

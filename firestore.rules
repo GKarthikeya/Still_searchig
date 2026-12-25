@@ -112,7 +112,7 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['id', 'userId', 'userName', 'items', 'totalAmount', 'paymentMethod', 'status', 'date', 'deliveryAddress', 'contactNumber', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'userName', 'items', 'totalAmount', 'paymentMethod', 'status', 'date', 'deliveryAddress', 'contactNumber', 'expectedDeliveryDate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'userName', 'items', 'totalAmount', 'paymentMethod', 'status', 'date', 'deliveryAddress', 'contactNumber', 'expectedDeliveryDate', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.userId)
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
@@ -125,6 +125,9 @@ service cloud.firestore {
         && isValidAddress(data.deliveryAddress)
         && data.contactNumber is string && data.contactNumber.size() >= 1 && data.contactNumber.size() <= 30
         && (!('expectedDeliveryDate' in data) || (data.expectedDeliveryDate is string && data.expectedDeliveryDate.size() <= 40))
+        && (!('cancellationReason' in data) || (data.cancellationReason is string && data.cancellationReason.size() >= 1 && data.cancellationReason.size() <= 500))
+        && (!('cancelledBy' in data) || data.cancelledBy in ['user', 'admin'])
+        && (!('cancelledAt' in data) || (data.cancelledAt is string && data.cancelledAt.size() <= 40))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -155,7 +158,7 @@ service cloud.firestore {
 
     function isValidCustomProject(data) {
       return data.keys().hasAll(['id', 'name', 'email', 'phone', 'title', 'description', 'status', 'date', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'name', 'email', 'phone', 'title', 'description', 'timeline', 'budget', 'status', 'date', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'name', 'email', 'phone', 'title', 'description', 'timeline', 'budget', 'status', 'date', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && (!('userId' in data) || isValidId(data.userId))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
@@ -165,10 +168,49 @@ service cloud.firestore {
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 2500
         && (!('timeline' in data) || (data.timeline is string && data.timeline.size() <= 60))
         && (!('budget' in data) || (data.budget is string && data.budget.size() <= 60))
-        && data.status in ['New', 'Reviewed', 'Contacted', 'Completed', 'Archived']
+        && data.status in ['New', 'Reviewed', 'Contacted', 'Completed', 'Archived', 'Cancelled']
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 40
+        && (!('cancellationReason' in data) || (data.cancellationReason is string && data.cancellationReason.size() >= 1 && data.cancellationReason.size() <= 500))
+        && (!('cancelledBy' in data) || data.cancelledBy in ['user', 'admin'])
+        && (!('cancelledAt' in data) || (data.cancelledAt is string && data.cancelledAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['id', 'productId', 'orderId', 'userId', 'userName', 'rating', 'title', 'comment', 'photoCount', 'verifiedPurchase', 'date', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'productId', 'orderId', 'userId', 'userName', 'rating', 'title', 'comment', 'photoCount', 'verifiedPurchase', 'date', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.productId)
+        && isValidId(data.orderId)
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 2000
+        && data.photoCount is int && data.photoCount >= 0 && data.photoCount <= 4
+        && data.verifiedPurchase is bool
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 40
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidReviewPhoto(data) {
+      return data.keys().hasAll(['id', 'reviewId', 'productId', 'userId', 'dataUrl', 'order', 'createdAt'])
+        && data.keys().hasOnly(['id', 'reviewId', 'productId', 'userId', 'dataUrl', 'order', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.reviewId)
+        && isValidId(data.productId)
+        && isValidId(data.userId)
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 10
+        && data.dataUrl.size() <= 180000
+        && (
+          data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+          || data.dataUrl.matches('^https://.+$')
+        )
+        && data.order is int && data.order >= 0 && data.order <= 3
+        && data.createdAt is timestamp;
     }
 
     // --- Collection Rules ---
@@ -257,7 +299,7 @@ service cloud.firestore {
       allow delete: if isValidId(productId) && isAdmin();
     }
 
-    // Customer Orders (PII Isolated, Tiered Updates, Terminal State Locking)
+    // Customer Orders (PII Isolated, Tiered Updates, Terminal State Locking, Cancellation Reason)
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
@@ -283,13 +325,23 @@ service cloud.firestore {
           (
             // Tier 1: Admin override & fulfillment management
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expectedDeliveryDate', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expectedDeliveryDate', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
           ) || (
-            // Tier 2: Order owner can only cancel while Pending (terminal states locked)
+            // Tier 2: Order owner can only cancel while Pending with a required reason (terminal states locked)
             existing().userId == request.auth.uid
             && existing().status == 'Pending'
             && incoming().status == 'Cancelled'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && 'cancellationReason' in incoming()
+            && incoming().cancellationReason is string
+            && incoming().cancellationReason.size() >= 3
+            && incoming().cancellationReason.size() <= 500
+            && 'cancelledBy' in incoming()
+            && incoming().cancelledBy == 'user'
+            && 'cancelledAt' in incoming()
+            && incoming().cancelledAt is string
+            && incoming().cancelledAt.size() >= 1
+            && incoming().cancelledAt.size() <= 40
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
           )
         );
 
@@ -342,10 +394,10 @@ service cloud.firestore {
       allow delete: if isValidId(settingId) && isAdmin();
     }
 
-    // Custom College Project Inquiries (Write-Only Submission Dropbox, PII Admin-Isolated)
+    // Custom College Project Inquiries (Write-Only for Guests, Owner Read/Cancel, Admin Full Management)
     match /customProjects/{requestId} {
       allow get: if isValidId(requestId) && isSignedIn() && (isAdmin() || ('userId' in existing() && existing().userId == request.auth.uid));
-      allow list: if isAdmin();
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
 
       allow create: if isValidId(requestId)
         && isValidCustomProject(incoming())
@@ -362,10 +414,93 @@ service cloud.firestore {
         && incoming().date == existing().date
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        && (
+          (
+            // Tier 1: Admin follow-up management & cancellation
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
+          ) || (
+            // Tier 2: Owning student can only cancel active requests with a required reason (terminal states locked)
+            'userId' in existing()
+            && existing().userId == request.auth.uid
+            && existing().status in ['New', 'Reviewed', 'Contacted']
+            && incoming().status == 'Cancelled'
+            && 'cancellationReason' in incoming()
+            && incoming().cancellationReason is string
+            && incoming().cancellationReason.size() >= 3
+            && incoming().cancellationReason.size() <= 500
+            && 'cancelledBy' in incoming()
+            && incoming().cancelledBy == 'user'
+            && 'cancelledAt' in incoming()
+            && incoming().cancelledAt is string
+            && incoming().cancelledAt.size() >= 1
+            && incoming().cancelledAt.size() <= 40
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
+          )
+        );
 
       allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Verified-Purchase Product Reviews (Public Read, Zero PII, Buyer-Only Write)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+
+      allow create: if isVerified()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().id == reviewId
+        && incoming().userId == request.auth.uid
+        && incoming().verifiedPurchase == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/products/$(incoming().productId))
+        && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+        && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status != 'Cancelled';
+
+      allow update: if isVerified()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().id == existing().id
+        && incoming().productId == existing().productId
+        && incoming().orderId == existing().orderId
+        && incoming().userId == existing().userId
+        && incoming().verifiedPurchase == existing().verifiedPurchase
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().userId == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'rating', 'title', 'comment', 'photoCount', 'updatedAt']);
+
+      allow delete: if isVerified() && isValidId(reviewId) && (existing().userId == request.auth.uid || isAdmin());
+
+      // Compressed Review Photos Subcollection (Strictly capped at 4 slots, Master Gate synced via getAfter)
+      match /photos/{photoId} {
+        allow get: if isValidId(reviewId) && isValidId(photoId);
+        allow list: if true;
+
+        allow create: if isVerified()
+          && isValidId(reviewId)
+          && isValidId(photoId)
+          && photoId in ['photo-0', 'photo-1', 'photo-2', 'photo-3']
+          && isValidReviewPhoto(incoming())
+          && incoming().id == photoId
+          && incoming().reviewId == reviewId
+          && incoming().userId == request.auth.uid
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/reviews/$(reviewId))
+          && getAfter(/databases/$(database)/documents/reviews/$(reviewId)).data.userId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/reviews/$(reviewId)).data.productId == incoming().productId;
+
+        allow update: if false;
+
+        allow delete: if isVerified()
+          && isValidId(reviewId)
+          && isValidId(photoId)
+          && (existing().userId == request.auth.uid || isAdmin());
+      }
     }
   }
 }

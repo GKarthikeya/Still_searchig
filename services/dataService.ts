@@ -11,6 +11,8 @@ import {
   limit,
   serverTimestamp,
   writeBatch,
+  onSnapshot,
+  deleteField,
 } from 'firebase/firestore';
 import {
   signInWithPopup,
@@ -33,15 +35,21 @@ import {
   User,
   AdminRecord,
   OrderStatus,
+  CancelledBy,
   SiteSettings,
   CustomProjectRequest,
   ProjectRequestStatus,
   Ad,
+  Review,
+  ReviewPhoto,
+  ProductRatingSummary,
   ADMIN_PHONE_NUMBER,
   OWNER_CONTACT_EMAIL,
   OWNER_ADMIN_EMAILS,
   Address,
 } from '../types';
+import { validateIndianMobile } from '../utils/phoneValidation';
+import { MAX_REVIEW_PHOTOS, isValidReviewPhotoUrl } from '../utils/imageCompression';
 
 // --- Validation & Sanitization Helpers (synchronized with firebase-blueprint.json) ---
 const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
@@ -75,6 +83,132 @@ function sanitizeAddress(addr: Address): Address {
     hostelBlock: clampStr(addr.hostelBlock, 100, 'Campus'),
     roomNumber: clampStr(addr.roomNumber, 40, 'N/A'),
     phone: clampStr(addr.phone, 30, '0000000000'),
+  };
+}
+
+const PENDING_PHONE_PREFIX = 'ss_pending_phone_';
+
+function savePendingPhone(uid: string, phone: string): void {
+  try {
+    sessionStorage.setItem(`${PENDING_PHONE_PREFIX}${uid}`, clampStr(phone, 30));
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+function getPendingPhone(uid: string): string | undefined {
+  try {
+    const val = sessionStorage.getItem(`${PENDING_PHONE_PREFIX}${uid}`);
+    return val ? clampStr(val, 30) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function clearPendingPhone(uid: string): void {
+  try {
+    sessionStorage.removeItem(`${PENDING_PHONE_PREFIX}${uid}`);
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+const VALID_PROJECT_STATUSES: ProjectRequestStatus[] = [
+  'New',
+  'Reviewed',
+  'Contacted',
+  'Completed',
+  'Archived',
+  'Cancelled',
+];
+
+const VALID_ORDER_STATUSES: OrderStatus[] = [
+  'Pending',
+  'Processing',
+  'Shipped',
+  'Delivered',
+  'Cancelled',
+];
+
+function mapCustomProjectDoc(id: string, data: Record<string, unknown>): CustomProjectRequest {
+  const rawStatus = data.status as ProjectRequestStatus;
+  return {
+    id,
+    userId: typeof data.userId === 'string' ? data.userId : undefined,
+    name: clampStr(data.name, 120),
+    email: clampStr(data.email, 200),
+    phone: clampStr(data.phone, 30),
+    title: clampStr(data.title, 160),
+    description: clampStr(data.description, 2500),
+    timeline: typeof data.timeline === 'string' ? data.timeline : undefined,
+    budget: typeof data.budget === 'string' ? data.budget : undefined,
+    status: VALID_PROJECT_STATUSES.includes(rawStatus) ? rawStatus : 'New',
+    date: clampStr(data.date, 40),
+    cancellationReason:
+      typeof data.cancellationReason === 'string' ? clampStr(data.cancellationReason, 500) : undefined,
+    cancelledBy:
+      data.cancelledBy === 'user' || data.cancelledBy === 'admin' ? data.cancelledBy : undefined,
+    cancelledAt: typeof data.cancelledAt === 'string' ? clampStr(data.cancelledAt, 40) : undefined,
+  };
+}
+
+function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
+  const rawStatus = data.status as OrderStatus;
+  return {
+    id,
+    userId: clampStr(data.userId, 128),
+    userName: clampStr(data.userName, 120),
+    items: Array.isArray(data.items)
+      ? (data.items as OrderItem[]).map((item) => ({
+          ...item,
+          images: resolveProductImages(item.id || '', item.name || '', item.images),
+        }))
+      : [],
+    totalAmount: clampNum(data.totalAmount, 0, 10000000),
+    paymentMethod: data.paymentMethod === 'ONLINE' ? 'ONLINE' : 'COD',
+    status: VALID_ORDER_STATUSES.includes(rawStatus) ? rawStatus : 'Pending',
+    date: clampStr(data.date, 40),
+    deliveryAddress: data.deliveryAddress as Address,
+    contactNumber: clampStr(data.contactNumber, 30),
+    expectedDeliveryDate:
+      typeof data.expectedDeliveryDate === 'string' ? data.expectedDeliveryDate : undefined,
+    cancellationReason:
+      typeof data.cancellationReason === 'string' ? clampStr(data.cancellationReason, 500) : undefined,
+    cancelledBy:
+      data.cancelledBy === 'user' || data.cancelledBy === 'admin' ? data.cancelledBy : undefined,
+    cancelledAt: typeof data.cancelledAt === 'string' ? clampStr(data.cancelledAt, 40) : undefined,
+  };
+}
+
+function normalizeCancellationReason(reason: string): string {
+  const clean = clampStr(reason, 500);
+  if (clean.length < 3) {
+    throw new Error('Please provide a reason for cancellation (at least 3 characters).');
+  }
+  return clean;
+}
+
+export function makeReviewId(productId: string, userId: string): string {
+  const cleanP = (productId || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 60) || 'prod';
+  const cleanU = (userId || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 48) || 'user';
+  return `rev-${cleanP}-${cleanU}`;
+}
+
+function mapReviewDoc(id: string, data: Record<string, unknown>): Review {
+  const rawRating = Math.round(clampNum(data.rating, 1, 5, 5));
+  return {
+    id,
+    productId: clampStr(data.productId, 128),
+    orderId: clampStr(data.orderId, 128),
+    userId: clampStr(data.userId, 128),
+    userName: clampStr(data.userName, 120, 'Verified Buyer'),
+    rating: rawRating,
+    title: clampStr(data.title, 140),
+    comment: clampStr(data.comment, 2000),
+    photoCount: Math.max(0, Math.min(MAX_REVIEW_PHOTOS, Math.floor(clampNum(data.photoCount, 0, MAX_REVIEW_PHOTOS, 0)))),
+    verifiedPurchase: data.verifiedPurchase === true,
+    date: clampStr(data.date, 40),
+    photos: [],
   };
 }
 
@@ -473,10 +607,21 @@ export const dataService = {
     return dataService.syncAuthUser(cred.user);
   },
 
-  signUpWithEmail: async (name: string, email: string, password: string): Promise<User> => {
+  signUpWithEmail: async (name: string, email: string, password: string, phone?: string): Promise<User> => {
     const cleanName = clampStr(name, 120) || 'Student';
     const cleanEmail = clampStr(email, 200);
+    let normalizedPhone: string | undefined;
+    if (phone !== undefined && phone.trim()) {
+      const check = validateIndianMobile(phone);
+      if (!check.valid) {
+        throw new Error(check.error || 'Please enter a valid 10-digit Indian mobile number.');
+      }
+      normalizedPhone = check.normalized;
+    }
     const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    if (normalizedPhone) {
+      savePendingPhone(cred.user.uid, normalizedPhone);
+    }
     await updateProfile(cred.user, { displayName: cleanName });
     try {
       await sendEmailVerification(cred.user);
@@ -523,6 +668,8 @@ export const dataService = {
           'Student';
         const email = clampStr(fbUser.email, 200);
 
+        const pendingPhone = getPendingPhone(fbUser.uid);
+
         // Firestore rules require verified email before profile creation/writes.
         if (!fbUser.emailVerified) {
           return {
@@ -530,6 +677,7 @@ export const dataService = {
             uid: fbUser.uid,
             name: displayName,
             email,
+            phone: pendingPhone,
             emailVerified: false,
             role: 'user',
             wishlist: [],
@@ -548,7 +696,7 @@ export const dataService = {
         let userData: User;
         if (!userSnap.exists()) {
           try {
-            await setDoc(userRef, {
+            const newProfile: Record<string, unknown> = {
               uid: fbUser.uid,
               name: displayName,
               email,
@@ -556,12 +704,18 @@ export const dataService = {
               wishlist: [],
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
-            });
+            };
+            if (pendingPhone) {
+              newProfile.phone = pendingPhone;
+            }
+            await setDoc(userRef, newProfile);
+            if (pendingPhone) clearPendingPhone(fbUser.uid);
             userData = {
               id: fbUser.uid,
               uid: fbUser.uid,
               name: displayName,
               email,
+              phone: pendingPhone,
               role: 'user',
               wishlist: [],
             };
@@ -591,13 +745,29 @@ export const dataService = {
           }
         } else {
           const raw = userSnap.data();
+          const storedPhone = typeof raw.phone === 'string' && raw.phone ? raw.phone : undefined;
+          let resolvedPhone = storedPhone;
+          if (!storedPhone && pendingPhone) {
+            try {
+              await updateDoc(userRef, {
+                phone: pendingPhone,
+                updatedAt: serverTimestamp(),
+              });
+              resolvedPhone = pendingPhone;
+              clearPendingPhone(fbUser.uid);
+            } catch (err) {
+              console.warn('Could not persist pending mobile number:', err);
+            }
+          } else if (storedPhone && pendingPhone) {
+            clearPendingPhone(fbUser.uid);
+          }
           userData = {
             id: fbUser.uid,
             uid: fbUser.uid,
             name: clampStr(raw.name, 120, 'Student'),
             email: clampStr(raw.email, 200, fbUser.email || ''),
             role: raw.role === 'admin' ? 'admin' : 'user',
-            phone: typeof raw.phone === 'string' ? raw.phone : undefined,
+            phone: resolvedPhone,
             hostelBlock: typeof raw.hostelBlock === 'string' ? raw.hostelBlock : undefined,
             address: raw.address as Address | undefined,
             wishlist: Array.isArray(raw.wishlist) ? raw.wishlist : [],
@@ -804,40 +974,90 @@ export const dataService = {
     }
   },
 
-  getCustomProjects: async (): Promise<CustomProjectRequest[]> => {
+  getCustomProjects: async (isAdminUser = true, userId?: string): Promise<CustomProjectRequest[]> => {
     const path = 'customProjects';
     try {
-      const q = query(collection(db, path), limit(100));
+      const q = isAdminUser
+        ? query(collection(db, path), limit(100))
+        : query(collection(db, path), where('userId', '==', userId || ''), limit(50));
       const snap = await getDocs(q);
-      const list = snap.docs.map((d) => {
-        const data = d.data();
-        const rawStatus = data.status;
-        const validStatuses: ProjectRequestStatus[] = ['New', 'Reviewed', 'Contacted', 'Completed', 'Archived'];
-        return {
-          id: d.id,
-          userId: typeof data.userId === 'string' ? data.userId : undefined,
-          name: clampStr(data.name, 120),
-          email: clampStr(data.email, 200),
-          phone: clampStr(data.phone, 30),
-          title: clampStr(data.title, 160),
-          description: clampStr(data.description, 2500),
-          timeline: typeof data.timeline === 'string' ? data.timeline : undefined,
-          budget: typeof data.budget === 'string' ? data.budget : undefined,
-          status: (validStatuses.includes(rawStatus) ? rawStatus : 'New') as ProjectRequestStatus,
-          date: clampStr(data.date, 40),
-        } as CustomProjectRequest;
-      });
+      const list = snap.docs.map((d) => mapCustomProjectDoc(d.id, d.data() as Record<string, unknown>));
       return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, path);
     }
   },
 
-  updateCustomProjectStatus: async (requestId: string, status: ProjectRequestStatus): Promise<void> => {
+  subscribeCustomProjects: (
+    isAdminUser: boolean,
+    userId: string,
+    onData: (list: CustomProjectRequest[]) => void,
+    onError?: (err: unknown) => void
+  ): (() => void) => {
+    const path = 'customProjects';
+    const q = isAdminUser
+      ? query(collection(db, path), limit(100))
+      : query(collection(db, path), where('userId', '==', userId), limit(50));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapCustomProjectDoc(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        onData(list);
+      },
+      (error) => {
+        if (onError) {
+          onError(error);
+        } else {
+          console.error('Custom projects listener error:', error);
+        }
+      }
+    );
+  },
+
+  updateCustomProjectStatus: async (
+    requestId: string,
+    status: ProjectRequestStatus,
+    cancellationReason?: string,
+    cancelledBy: CancelledBy = 'admin'
+  ): Promise<void> => {
     const path = `customProjects/${requestId}`;
     try {
-      await updateDoc(doc(db, 'customProjects', requestId), {
+      const payload: Record<string, unknown> = {
         status,
+        updatedAt: serverTimestamp(),
+      };
+      if (status === 'Cancelled') {
+        payload.cancellationReason = normalizeCancellationReason(
+          cancellationReason || 'Cancelled by administrator.'
+        );
+        payload.cancelledBy = cancelledBy;
+        payload.cancelledAt = new Date().toISOString();
+      } else {
+        payload.cancellationReason = deleteField();
+        payload.cancelledBy = deleteField();
+        payload.cancelledAt = deleteField();
+      }
+      await updateDoc(doc(db, 'customProjects', requestId), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  cancelCustomProject: async (
+    requestId: string,
+    reason: string,
+    cancelledBy: CancelledBy = 'user'
+  ): Promise<void> => {
+    const path = `customProjects/${requestId}`;
+    const cleanReason = normalizeCancellationReason(reason);
+    try {
+      await updateDoc(doc(db, 'customProjects', requestId), {
+        status: 'Cancelled',
+        cancellationReason: cleanReason,
+        cancelledBy,
+        cancelledAt: new Date().toISOString(),
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
@@ -999,33 +1219,39 @@ export const dataService = {
         ? query(collection(db, path), limit(100))
         : query(collection(db, path), where('userId', '==', userId), limit(50));
       const snap = await getDocs(q);
-      const list = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          userId: clampStr(data.userId, 128),
-          userName: clampStr(data.userName, 120),
-          items: Array.isArray(data.items)
-            ? (data.items as OrderItem[]).map((item) => ({
-                ...item,
-                images: resolveProductImages(item.id || '', item.name || '', item.images),
-              }))
-            : [],
-          totalAmount: clampNum(data.totalAmount, 0, 10000000),
-          paymentMethod: data.paymentMethod === 'ONLINE' ? 'ONLINE' : 'COD',
-          status: (['Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled'].includes(data.status)
-            ? data.status
-            : 'Pending') as OrderStatus,
-          date: clampStr(data.date, 40),
-          deliveryAddress: data.deliveryAddress as Address,
-          contactNumber: clampStr(data.contactNumber, 30),
-          expectedDeliveryDate: typeof data.expectedDeliveryDate === 'string' ? data.expectedDeliveryDate : undefined,
-        } as Order;
-      });
+      const list = snap.docs.map((d) => mapOrderDoc(d.id, d.data() as Record<string, unknown>));
       return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, path);
     }
+  },
+
+  subscribeOrders: (
+    isAdminUser: boolean,
+    userId: string,
+    onData: (list: Order[]) => void,
+    onError?: (err: unknown) => void
+  ): (() => void) => {
+    const path = 'orders';
+    const q = isAdminUser
+      ? query(collection(db, path), limit(100))
+      : query(collection(db, path), where('userId', '==', userId), limit(50));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapOrderDoc(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        onData(list);
+      },
+      (error) => {
+        if (onError) {
+          onError(error);
+        } else {
+          console.error('Orders listener error:', error);
+        }
+      }
+    );
   },
 
   placeOrder: async (order: Omit<Order, 'id' | 'status' | 'expectedDeliveryDate'>): Promise<Order> => {
@@ -1069,13 +1295,30 @@ export const dataService = {
     }
   },
 
-  updateOrderStatus: async (orderId: string, status: OrderStatus): Promise<void> => {
+  updateOrderStatus: async (
+    orderId: string,
+    status: OrderStatus,
+    cancellationReason?: string,
+    cancelledBy: CancelledBy = 'admin'
+  ): Promise<void> => {
     const path = `orders/${orderId}`;
     try {
-      await updateDoc(doc(db, 'orders', orderId), {
+      const payload: Record<string, unknown> = {
         status,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (status === 'Cancelled') {
+        payload.cancellationReason = normalizeCancellationReason(
+          cancellationReason || 'Cancelled by administrator.'
+        );
+        payload.cancelledBy = cancelledBy;
+        payload.cancelledAt = new Date().toISOString();
+      } else {
+        payload.cancellationReason = deleteField();
+        payload.cancelledBy = deleteField();
+        payload.cancelledAt = deleteField();
+      }
+      await updateDoc(doc(db, 'orders', orderId), payload);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
@@ -1093,11 +1336,19 @@ export const dataService = {
     }
   },
 
-  cancelOrder: async (orderId: string): Promise<void> => {
+  cancelOrder: async (
+    orderId: string,
+    reason: string,
+    cancelledBy: CancelledBy = 'user'
+  ): Promise<void> => {
     const path = `orders/${orderId}`;
+    const cleanReason = normalizeCancellationReason(reason);
     try {
       await updateDoc(doc(db, 'orders', orderId), {
         status: 'Cancelled',
+        cancellationReason: cleanReason,
+        cancelledBy,
+        cancelledAt: new Date().toISOString(),
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
@@ -1156,6 +1407,257 @@ export const dataService = {
       };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  // Verified-Purchase Product Reviews
+  getAllReviewRatings: async (): Promise<Record<string, ProductRatingSummary>> => {
+    const path = 'reviews';
+    try {
+      const q = query(collection(db, path), limit(500));
+      const snap = await getDocs(q);
+      const totals: Record<string, { sum: number; count: number }> = {};
+      snap.docs.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const productId = clampStr(data.productId, 128);
+        const rating = Math.round(clampNum(data.rating, 1, 5, 0));
+        if (!productId || rating < 1 || rating > 5) return;
+        if (!totals[productId]) totals[productId] = { sum: 0, count: 0 };
+        totals[productId].sum += rating;
+        totals[productId].count += 1;
+      });
+      const stats: Record<string, ProductRatingSummary> = {};
+      Object.entries(totals).forEach(([productId, { sum, count }]) => {
+        stats[productId] = {
+          average: Number((sum / count).toFixed(1)),
+          count,
+        };
+      });
+      return stats;
+    } catch (error) {
+      console.warn('Could not load review ratings (ensure updated firestore.rules are deployed):', error);
+      return {};
+    }
+  },
+
+  getProductReviews: async (productId: string): Promise<Review[]> => {
+    const cleanProductId = clampStr(productId, 128);
+    if (!cleanProductId) return [];
+    const path = 'reviews';
+    try {
+      const q = query(
+        collection(db, path),
+        where('productId', '==', cleanProductId),
+        limit(100)
+      );
+      const snap = await getDocs(q);
+      const reviews = snap.docs
+        .map((d) => mapReviewDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+      // Fetch photos only for reviews that declare attached photos
+      await Promise.all(
+        reviews.map(async (review) => {
+          if (review.photoCount <= 0) return;
+          try {
+            const photoSnap = await getDocs(
+              query(collection(db, 'reviews', review.id, 'photos'), limit(MAX_REVIEW_PHOTOS))
+            );
+            const photos: ReviewPhoto[] = photoSnap.docs
+              .map((pd) => {
+                const pdData = pd.data() as Record<string, unknown>;
+                const dataUrl = typeof pdData.dataUrl === 'string' ? pdData.dataUrl : '';
+                return {
+                  id: pd.id,
+                  reviewId: review.id,
+                  productId: review.productId,
+                  userId: clampStr(pdData.userId, 128),
+                  dataUrl,
+                  order: Math.max(0, Math.min(MAX_REVIEW_PHOTOS - 1, Math.floor(clampNum(pdData.order, 0, MAX_REVIEW_PHOTOS - 1, 0)))),
+                };
+              })
+              .filter((p) => isValidReviewPhotoUrl(p.dataUrl))
+              .sort((a, b) => a.order - b.order);
+            review.photos = photos;
+          } catch (err) {
+            console.warn(`Could not load photos for review ${review.id}:`, err);
+            review.photos = [];
+          }
+        })
+      );
+
+      return reviews;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  },
+
+  saveReview: async (input: {
+    productId: string;
+    orderId: string;
+    user: User;
+    rating: number;
+    title: string;
+    comment: string;
+    photoDataUrls: string[];
+    existingReview?: Review | null;
+  }): Promise<Review> => {
+    if (auth.currentUser && !auth.currentUser.emailVerified) {
+      throw new Error('Please verify your email address before posting a review.');
+    }
+    const cleanProductId = clampStr(input.productId, 128);
+    const cleanOrderId = clampStr(input.existingReview?.orderId || input.orderId, 128);
+    const cleanUserId = clampStr(input.user.id, 128);
+    const cleanUserName = clampStr(input.user.name, 120, 'Verified Buyer') || 'Verified Buyer';
+    const cleanRating = Math.round(clampNum(input.rating, 1, 5, 0));
+    const cleanTitle = clampStr(input.title, 140);
+    const cleanComment = clampStr(input.comment, 2000);
+    const cleanPhotos = (Array.isArray(input.photoDataUrls) ? input.photoDataUrls : [])
+      .filter((u) => isValidReviewPhotoUrl(u))
+      .slice(0, MAX_REVIEW_PHOTOS);
+
+    if (!cleanProductId || !ID_REGEX.test(cleanProductId)) {
+      throw new Error('Invalid product reference.');
+    }
+    if (!cleanOrderId || !ID_REGEX.test(cleanOrderId)) {
+      throw new Error('Only customers with a verified purchase can post a review.');
+    }
+    if (cleanRating < 1 || cleanRating > 5) {
+      throw new Error('Please select a star rating between 1 and 5.');
+    }
+    if (!cleanTitle) {
+      throw new Error('Please add a headline for your review.');
+    }
+    if (!cleanComment) {
+      throw new Error('Please write a description of your experience.');
+    }
+
+    const reviewId = input.existingReview?.id || makeReviewId(cleanProductId, cleanUserId);
+    const path = `reviews/${reviewId}`;
+    const reviewRef = doc(db, 'reviews', reviewId);
+    const isEdit = Boolean(input.existingReview);
+    const nowIso = input.existingReview?.date || new Date().toISOString();
+
+    try {
+      // Check existing photo slots so we never trigger forbidden photo `update` rules
+      const existingPhotosMap = new Map<string, string>();
+      if (isEdit) {
+        const existingPhotoSnap = await getDocs(
+          query(collection(db, 'reviews', reviewId, 'photos'), limit(MAX_REVIEW_PHOTOS))
+        );
+        existingPhotoSnap.docs.forEach((pd) => {
+          const pdData = pd.data() as Record<string, unknown>;
+          if (typeof pdData.dataUrl === 'string') {
+            existingPhotosMap.set(pd.id, pdData.dataUrl);
+          }
+        });
+      }
+
+      // First delete any existing slots that are removed or replaced
+      const slotsToDelete: string[] = [];
+      existingPhotosMap.forEach((oldUrl, slotId) => {
+        const idx = Number(slotId.replace('photo-', ''));
+        if (Number.isNaN(idx) || idx >= cleanPhotos.length || cleanPhotos[idx] !== oldUrl) {
+          slotsToDelete.push(slotId);
+        }
+      });
+
+      if (slotsToDelete.length > 0) {
+        const deleteBatch = writeBatch(db);
+        slotsToDelete.forEach((slotId) => {
+          deleteBatch.delete(doc(db, 'reviews', reviewId, 'photos', slotId));
+        });
+        await deleteBatch.commit();
+        slotsToDelete.forEach((slotId) => existingPhotosMap.delete(slotId));
+      }
+
+      const batch = writeBatch(db);
+      if (isEdit) {
+        batch.update(reviewRef, {
+          userName: cleanUserName,
+          rating: cleanRating,
+          title: cleanTitle,
+          comment: cleanComment,
+          photoCount: cleanPhotos.length,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(reviewRef, {
+          id: reviewId,
+          productId: cleanProductId,
+          orderId: cleanOrderId,
+          userId: cleanUserId,
+          userName: cleanUserName,
+          rating: cleanRating,
+          title: cleanTitle,
+          comment: cleanComment,
+          photoCount: cleanPhotos.length,
+          verifiedPurchase: true,
+          date: nowIso,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const savedPhotos: ReviewPhoto[] = [];
+      cleanPhotos.forEach((dataUrl, idx) => {
+        const photoId = `photo-${idx}`;
+        if (!existingPhotosMap.has(photoId)) {
+          batch.set(doc(db, 'reviews', reviewId, 'photos', photoId), {
+            id: photoId,
+            reviewId,
+            productId: cleanProductId,
+            userId: cleanUserId,
+            dataUrl,
+            order: idx,
+            createdAt: serverTimestamp(),
+          });
+        }
+        savedPhotos.push({
+          id: photoId,
+          reviewId,
+          productId: cleanProductId,
+          userId: cleanUserId,
+          dataUrl,
+          order: idx,
+        });
+      });
+
+      await batch.commit();
+
+      return {
+        id: reviewId,
+        productId: cleanProductId,
+        orderId: cleanOrderId,
+        userId: cleanUserId,
+        userName: cleanUserName,
+        rating: cleanRating,
+        title: cleanTitle,
+        comment: cleanComment,
+        photoCount: cleanPhotos.length,
+        verifiedPurchase: true,
+        date: nowIso,
+        photos: savedPhotos,
+      };
+    } catch (error) {
+      handleFirestoreError(error, isEdit ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  },
+
+  deleteReview: async (review: Review): Promise<void> => {
+    const path = `reviews/${review.id}`;
+    try {
+      const existingPhotoSnap = await getDocs(
+        query(collection(db, 'reviews', review.id, 'photos'), limit(MAX_REVIEW_PHOTOS))
+      );
+      const batch = writeBatch(db);
+      existingPhotoSnap.docs.forEach((pd) => {
+        batch.delete(pd.ref);
+      });
+      batch.delete(doc(db, 'reviews', review.id));
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
     }
   },
 

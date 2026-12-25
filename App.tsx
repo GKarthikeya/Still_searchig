@@ -9,7 +9,7 @@ import { BrandWordmark } from './components/BrandWordmark';
 import { ProjectInquiryWidget } from './components/ProjectInquiryWidget';
 import { dataService } from './services/dataService';
 import { auth } from './firebase';
-import { Product, CartItem, User, Order, Address, OWNER_CONTACT_EMAIL } from './types';
+import { Product, CartItem, User, Order, CustomProjectRequest, Address, ProductRatingSummary, OWNER_CONTACT_EMAIL } from './types';
 
 // --- Notification Toast Component ---
 
@@ -52,7 +52,8 @@ const Navbar: React.FC<{
   wishlistCount: number;
   user: User | null;
   onLogout: () => void;
-}> = ({ cartCount, wishlistCount, user, onLogout }) => {
+  isVisible: boolean;
+}> = ({ cartCount, wishlistCount, user, onLogout, isVisible }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -61,45 +62,54 @@ const Navbar: React.FC<{
     setIsMenuOpen(false);
   }, [location]);
 
+  // Keep bar visible while the mobile drawer is open
+  const shown = isVisible || isMenuOpen;
+
   const isHomePage = location.pathname === '/';
   const showBackButton = !isHomePage;
 
   return (
-    <nav className="bg-white/90 backdrop-blur-md text-slate-900 shadow-md sticky top-0 z-50 border-b border-gray-100 transition-all">
-      <div className="max-w-[1600px] mx-auto px-4 py-3">
-        <div className="flex justify-between items-center h-10">
+    <nav
+      className={`fixed top-0 left-0 right-0 z-50 h-14 md:h-16 bg-white/75 backdrop-blur-xl backdrop-saturate-150 text-slate-900 border-b border-slate-200/70 shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
+        shown ? 'translate-y-0' : '-translate-y-full'
+      }`}
+    >
+      <div className="max-w-[1600px] mx-auto px-4 h-full">
+        <div className="flex justify-between items-center h-full">
           
           {/* Left Side: Back Button & Logo */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
             {showBackButton && (
               <button 
+                type="button"
                 onClick={() => navigate(-1)} 
-                className="flex items-center gap-1 text-slate-600 hover:text-blue-600 font-semibold text-sm transition-colors px-2 py-1.5 rounded-lg hover:bg-gray-100"
+                aria-label="Go back"
+                className="group/back flex items-center gap-1.5 text-slate-700 hover:text-blue-600 font-semibold text-sm transition-all duration-150 min-h-[40px] px-2.5 rounded-lg hover:bg-slate-900/5 active:scale-95 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5 transition-transform duration-150 group-hover/back:-translate-x-0.5">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
                 </svg>
                 <span className="hidden md:inline">Back</span>
               </button>
             )}
 
-            <Link to="/" className="group z-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 rounded-sm">
+            <Link to="/" className="group z-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 rounded-sm transition-opacity duration-150 hover:opacity-85">
               <BrandWordmark variant="light" size="md" />
             </Link>
           </div>
 
           {/* Right Side: Desktop Menu */}
-          <div className="hidden md:flex items-center gap-2">
-            <Link to="/" className={`px-4 py-2 rounded-lg text-sm font-bold transition-colors ${isHomePage ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-gray-50 hover:text-slate-900'}`}>
+          <div className="hidden md:flex items-center gap-1.5">
+            <Link to="/" className={`px-3.5 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-all duration-150 active:scale-[0.97] ${isHomePage ? 'bg-blue-600/10 text-blue-700' : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'}`}>
               Store
             </Link>
 
-            <Link to="/ideas" className={`px-4 py-2 rounded-lg text-sm font-bold transition-colors ${location.pathname === '/ideas' ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-gray-50 hover:text-slate-900'}`}>
+            <Link to="/ideas" className={`px-3.5 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-all duration-150 active:scale-[0.97] ${location.pathname === '/ideas' ? 'bg-blue-600/10 text-blue-700' : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'}`}>
               Project Ideas
             </Link>
 
             {user && user.role === 'user' && (
-              <Link to="/orders" className={`px-4 py-2 rounded-lg text-sm font-bold transition-colors ${location.pathname === '/orders' ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-gray-50 hover:text-slate-900'}`}>
+              <Link to="/orders" className={`px-3.5 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-all duration-150 active:scale-[0.97] ${location.pathname === '/orders' ? 'bg-blue-600/10 text-blue-700' : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'}`}>
                 My Orders
               </Link>
             )}
@@ -165,8 +175,10 @@ const Navbar: React.FC<{
               )}
             </Link>
             <button 
+              type="button"
+              aria-label={isMenuOpen ? 'Close menu' : 'Open menu'}
               onClick={() => setIsMenuOpen(!isMenuOpen)}
-              className="text-slate-800 focus:outline-none"
+              className="w-10 h-10 flex items-center justify-center rounded-lg text-slate-800 hover:bg-slate-900/5 active:scale-95 transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
               {isMenuOpen ? (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -183,41 +195,41 @@ const Navbar: React.FC<{
 
         {/* Mobile Dropdown */}
         {isMenuOpen && (
-          <div className="md:hidden pt-4 pb-2 border-t border-gray-100 mt-3 animate-fade-in bg-white rounded-lg shadow-xl absolute left-4 right-4 top-16 px-4 z-50">
-            <div className="flex flex-col space-y-2">
-              <Link to="/" className="text-slate-600 hover:text-blue-600 font-bold py-2 flex items-center gap-3">
+          <div className="md:hidden pt-3 pb-3 mt-1 animate-menu-drop bg-white/90 backdrop-blur-xl backdrop-saturate-150 rounded-xl shadow-2xl border border-slate-200/80 absolute left-3 right-3 top-[60px] px-4 z-50">
+            <div className="flex flex-col space-y-1">
+              <Link to="/" className="text-slate-700 hover:text-blue-600 hover:bg-slate-900/5 font-bold py-2.5 px-2 rounded-lg transition-colors flex items-center gap-3">
                  Home
               </Link>
-              <Link to="/ideas" className="text-slate-600 hover:text-blue-600 font-bold py-2 flex items-center gap-3">
+              <Link to="/ideas" className="text-slate-700 hover:text-blue-600 hover:bg-slate-900/5 font-bold py-2.5 px-2 rounded-lg transition-colors flex items-center gap-3">
                  Project Ideas
               </Link>
-              <Link to="/wishlist" className="text-slate-600 hover:text-blue-600 font-bold py-2 flex items-center gap-3">
+              <Link to="/wishlist" className="text-slate-700 hover:text-blue-600 hover:bg-slate-900/5 font-bold py-2.5 px-2 rounded-lg transition-colors flex items-center gap-3">
                  My Wishlist ({wishlistCount})
               </Link>
               {user && user.role === 'user' && (
-                <Link to="/orders" className="text-slate-600 hover:text-blue-600 font-bold py-2 flex items-center gap-3">
+                <Link to="/orders" className="text-slate-700 hover:text-blue-600 hover:bg-slate-900/5 font-bold py-2.5 px-2 rounded-lg transition-colors flex items-center gap-3">
                    My Orders
                 </Link>
               )}
               {user?.role === 'admin' && (
-                <Link to="/admin" className="text-slate-600 hover:text-blue-600 font-bold py-2 flex items-center gap-3">
+                <Link to="/admin" className="text-slate-700 hover:text-blue-600 hover:bg-slate-900/5 font-bold py-2.5 px-2 rounded-lg transition-colors flex items-center gap-3">
                    Admin Panel
                 </Link>
               )}
               
-              <div className="pt-3 mt-2 border-t border-gray-100 flex items-center justify-between pb-2">
+              <div className="pt-3 mt-2 border-t border-slate-200/70 flex items-center justify-between pb-1">
                  {user ? (
                    <div className="flex items-center justify-between w-full">
                      <div className="flex items-center gap-3">
-                       <Link to="/profile" className="w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-sm">
+                       <Link to="/profile" className="w-9 h-9 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-sm">
                           {user.name[0].toUpperCase()}
                        </Link>
                        <span className="text-sm font-bold text-slate-900">{user.name}</span>
                      </div>
-                     <button onClick={onLogout} className="text-xs text-red-500 font-bold border border-red-100 px-3 py-1 rounded-full">Logout</button>
+                     <button onClick={onLogout} className="text-xs text-red-600 font-bold border border-red-200 px-3 py-1.5 rounded-lg hover:bg-red-50 transition-colors">Logout</button>
                    </div>
                  ) : (
-                   <Link to="/login" className="w-full text-center bg-blue-600 text-white py-2 rounded-lg font-bold shadow-sm">
+                   <Link to="/login" className="w-full text-center bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-lg font-bold shadow-sm transition-colors">
                      Login / Register
                    </Link>
                  )}
@@ -399,18 +411,66 @@ const AppContent: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
+  const [reviewRatings, setReviewRatings] = useState<Record<string, ProductRatingSummary>>({});
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [productsError, setProductsError] = useState<string | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [customProjects, setCustomProjects] = useState<CustomProjectRequest[]>([]);
   const [wishlist, setWishlist] = useState<string[]>([]);
   const [verifyingEmail, setVerifyingEmail] = useState(false);
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [isInquiryOpen, setIsInquiryOpen] = useState(false);
   const [contactEmail, setContactEmail] = useState(OWNER_CONTACT_EMAIL);
+  const [isNavbarVisible, setIsNavbarVisible] = useState(true);
   const navigate = useNavigate();
   const location = useLocation();
   const isAdminView = location.pathname.startsWith('/admin');
+
+  // Always reveal navbar when changing routes
+  useEffect(() => {
+    setIsNavbarVisible(true);
+  }, [location.pathname]);
+
+  // Hide title bar when scrolling downward through the page; show when scrolling/dragging back up
+  useEffect(() => {
+    if (isAdminView) {
+      setIsNavbarVisible(true);
+      return;
+    }
+
+    let lastScrollY = window.scrollY;
+    let ticking = false;
+
+    const updateNavbar = () => {
+      const currentY = Math.max(0, window.scrollY);
+      const delta = currentY - lastScrollY;
+
+      if (currentY <= 48) {
+        setIsNavbarVisible(true);
+        lastScrollY = currentY;
+      } else if (delta > 8) {
+        // Scrolling down (content moves up) -> hide title bar to maximize space
+        setIsNavbarVisible(false);
+        lastScrollY = currentY;
+      } else if (delta < -6) {
+        // Scrolling back up / dragging downward -> reveal title bar
+        setIsNavbarVisible(true);
+        lastScrollY = currentY;
+      }
+      ticking = false;
+    };
+
+    const handleScroll = () => {
+      if (!ticking) {
+        ticking = true;
+        window.requestAnimationFrame(updateNavbar);
+      }
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, [isAdminView]);
 
   const notify = useCallback((message: string, type: 'success' | 'error') => {
     setNotification({ message, type });
@@ -448,10 +508,73 @@ const AppContent: React.FC = () => {
     [notify]
   );
 
-  // Public storefront catalog load
+  const loadCustomProjects = useCallback(
+    async (activeUser: User | null) => {
+      if (!activeUser || activeUser.emailVerified === false) {
+        setCustomProjects([]);
+        return;
+      }
+      try {
+        const list = await dataService.getCustomProjects(activeUser.role === 'admin', activeUser.id);
+        setCustomProjects(list);
+      } catch (err) {
+        console.warn('Could not load custom projects (updated Firestore rules may need deployment):', err);
+      }
+    },
+    []
+  );
+
+  // Public storefront catalog & real review rating summaries load
   useEffect(() => {
     void loadProducts();
+    dataService
+      .getAllReviewRatings()
+      .then((stats) => setReviewRatings(stats))
+      .catch(() => {});
   }, [loadProducts]);
+
+  const handleReviewStatsChange = useCallback((productId: string, summary: ProductRatingSummary) => {
+    setReviewRatings((prev) => ({
+      ...prev,
+      [productId]: summary,
+    }));
+  }, []);
+
+  // Real-time sync for Orders & Custom Projects so cancellations appear instantly on Admin & User views
+  useEffect(() => {
+    const uid = user?.id;
+    const isAdminUser = user?.role === 'admin';
+    const isVerified = user?.emailVerified !== false;
+
+    if (!uid || !isVerified) {
+      setOrders([]);
+      setCustomProjects([]);
+      return;
+    }
+
+    const unsubscribeOrders = dataService.subscribeOrders(
+      Boolean(isAdminUser),
+      uid,
+      (list) => setOrders(list),
+      (err) => {
+        console.error('Live orders sync error:', err);
+      }
+    );
+
+    const unsubscribeProjects = dataService.subscribeCustomProjects(
+      Boolean(isAdminUser),
+      uid,
+      (list) => setCustomProjects(list),
+      (err) => {
+        console.warn('Live custom projects sync unavailable (deploy updated firestore.rules):', err);
+      }
+    );
+
+    return () => {
+      unsubscribeOrders();
+      unsubscribeProjects();
+    };
+  }, [user?.id, user?.role, user?.emailVerified]);
 
   // Load owner contact email from store settings when signed in
   useEffect(() => {
@@ -486,7 +609,6 @@ const AppContent: React.FC = () => {
         if (!active || !redirectUser) return;
         setUser(redirectUser);
         setWishlist(redirectUser.wishlist || []);
-        void loadOrders(redirectUser);
         notify(`Signed in as ${redirectUser.name}`, 'success');
       })
       .catch((err) => {
@@ -500,6 +622,7 @@ const AppContent: React.FC = () => {
         setUser(null);
         setWishlist([]);
         setOrders([]);
+        setCustomProjects([]);
         setAuthReady(true);
         return;
       }
@@ -508,7 +631,6 @@ const AppContent: React.FC = () => {
         if (!active) return;
         setUser(profile);
         setWishlist(profile.wishlist || []);
-        await loadOrders(profile);
       } catch (err) {
         console.error('Failed to sync user profile:', err);
         if (!active) return;
@@ -524,7 +646,7 @@ const AppContent: React.FC = () => {
       window.clearTimeout(safetyTimer);
       unsubscribe();
     };
-  }, [loadOrders, notify]);
+  }, [notify]);
 
   const handleGoogleSignIn = async () => {
     const signedInUser = await dataService.signInWithGoogle();
@@ -552,8 +674,8 @@ const AppContent: React.FC = () => {
     navigate('/');
   };
 
-  const handleEmailSignUp = async (name: string, email: string, password: string) => {
-    const createdUser = await dataService.signUpWithEmail(name, email, password);
+  const handleEmailSignUp = async (name: string, email: string, password: string, phone: string) => {
+    const createdUser = await dataService.signUpWithEmail(name, email, password, phone);
     setUser(createdUser);
     setWishlist([]);
     notify('Account created! Please check your email to verify your address.', 'success');
@@ -609,6 +731,7 @@ const AppContent: React.FC = () => {
       setUser(null);
       setWishlist([]);
       setOrders([]);
+      setCustomProjects([]);
       navigate('/');
     } catch (err) {
       console.error(err);
@@ -665,8 +788,8 @@ const AppContent: React.FC = () => {
   };
 
   const refreshData = useCallback(async () => {
-    await Promise.all([loadProducts(), loadOrders(user)]);
-  }, [loadProducts, loadOrders, user]);
+    await Promise.all([loadProducts(), loadOrders(user), loadCustomProjects(user)]);
+  }, [loadProducts, loadOrders, loadCustomProjects, user]);
 
   const handlePlaceOrder = async (details: { address: string; phone: string; payment: string; fullAddress: Address }) => {
     if (!user) return;
@@ -700,7 +823,6 @@ const AppContent: React.FC = () => {
         contactNumber: details.phone,
       });
 
-      await loadOrders(user);
       setCart([]);
       notify('Order placed successfully!', 'success');
       navigate(`/order-confirmation/${created.id}`);
@@ -710,14 +832,36 @@ const AppContent: React.FC = () => {
     }
   };
 
-  const handleCancelOrder = async (orderId: string) => {
+  const handleCancelOrder = async (orderId: string, reason: string) => {
     try {
-      await dataService.cancelOrder(orderId);
-      await loadOrders(user);
-      notify('Order cancelled.', 'success');
+      await dataService.cancelOrder(orderId, reason, 'user');
+      notify('Order cancelled. Reason sent to admin.', 'success');
     } catch (err) {
       console.error(err);
-      notify('Only pending orders can be cancelled.', 'error');
+      // Re-sync orders immediately so stale "Cancel" buttons disappear if status changed on admin side
+      await loadOrders(user);
+      const msg =
+        err instanceof Error && err.message && !err.message.trim().startsWith('{')
+          ? err.message
+          : 'Could not cancel this order. Only pending orders can be cancelled (and updated Firestore rules must be deployed).';
+      notify(msg, 'error');
+      throw new Error(msg);
+    }
+  };
+
+  const handleCancelCustomProject = async (requestId: string, reason: string) => {
+    try {
+      await dataService.cancelCustomProject(requestId, reason, 'user');
+      notify('Project request cancelled. Reason sent to admin.', 'success');
+    } catch (err) {
+      console.error(err);
+      await loadCustomProjects(user);
+      const msg =
+        err instanceof Error && err.message && !err.message.trim().startsWith('{')
+          ? err.message
+          : 'Could not cancel this project request right now (please ensure updated Firestore rules are deployed).';
+      notify(msg, 'error');
+      throw new Error(msg);
     }
   };
 
@@ -738,12 +882,17 @@ const AppContent: React.FC = () => {
       {isAdminView ? (
         <AdminTopBar user={user} onLogout={handleLogout} />
       ) : (
-        <Navbar 
-          cartCount={cart.reduce((a, b) => a + b.quantity, 0)} 
-          wishlistCount={wishlist.length}
-          user={user} 
-          onLogout={handleLogout} 
-        />
+        <>
+          <Navbar 
+            cartCount={cart.reduce((a, b) => a + b.quantity, 0)} 
+            wishlistCount={wishlist.length}
+            user={user} 
+            onLogout={handleLogout}
+            isVisible={isNavbarVisible}
+          />
+          {/* Spacer matching fixed navbar height so content never sits underneath */}
+          <div className="h-14 md:h-16 shrink-0" aria-hidden="true" />
+        </>
       )}
 
       {user && user.emailVerified === false && (
@@ -792,22 +941,30 @@ const AppContent: React.FC = () => {
             </div>
           </div>
         ) : (
+        <div key={location.pathname} className="animate-view-enter">
         <Routes>
           <Route path="/" element={
             <HomePage
                 products={products}
                 wishlist={wishlist}
+                reviewRatings={reviewRatings}
                 onAddToCart={addToCart}
                 onBuyNow={handleBuyNow}
                 onViewProduct={handleViewProduct}
                 onToggleWishlist={handleToggleWishlist}
                 onOpenProjectInquiry={() => setIsInquiryOpen(true)}
+                isNavbarVisible={isNavbarVisible}
             />
           } />
           <Route path="/product/:id" element={
             <ProductDetailPage
                 allProducts={products}
                 wishlist={wishlist}
+                user={user}
+                orders={orders}
+                reviewRatings={reviewRatings}
+                onReviewStatsChange={handleReviewStatsChange}
+                onNotify={notify}
                 onAddToCart={addToCart}
                 onBuyNow={handleBuyNow}
                 onViewProduct={handleViewProduct}
@@ -818,6 +975,7 @@ const AppContent: React.FC = () => {
             <WishlistPage 
                 products={products} 
                 wishlist={wishlist} 
+                reviewRatings={reviewRatings}
                 onAddToCart={addToCart} 
                 onBuyNow={handleBuyNow} 
                 onViewProduct={handleViewProduct}
@@ -829,13 +987,30 @@ const AppContent: React.FC = () => {
               user ? <CheckoutPage cart={cart} user={user} onPlaceOrder={handlePlaceOrder} onUpdateUser={handleUpdateProfile} /> : <Navigate to="/login" />
           } />
           <Route path="/order-confirmation/:id" element={
-              user ? <OrderSuccessPage /> : <Navigate to="/login" />
+              user ? <OrderSuccessPage orders={orders} /> : <Navigate to="/login" />
           } />
           <Route path="/orders" element={
-              user ? <OrderHistoryPage orders={user.role === 'admin' ? orders : orders.filter(o => o.userId === user.id)} onCancel={handleCancelOrder} /> : <Navigate to="/login" />
+              user ? (
+                <OrderHistoryPage
+                  orders={user.role === 'admin' ? orders : orders.filter(o => o.userId === user.id)}
+                  customProjects={user.role === 'admin' ? customProjects : customProjects.filter(p => p.userId === user.id)}
+                  emailVerified={user.emailVerified !== false}
+                  onCancel={handleCancelOrder}
+                  onCancelProject={handleCancelCustomProject}
+                  onOpenProjectInquiry={() => setIsInquiryOpen(true)}
+                  onNotify={notify}
+                />
+              ) : <Navigate to="/login" />
           } />
           <Route path="/order/:id" element={
-              user ? <OrderDetailPage orders={user.role === 'admin' ? orders : orders.filter(o => o.userId === user.id)} /> : <Navigate to="/login" />
+              user ? (
+                <OrderDetailPage
+                  orders={user.role === 'admin' ? orders : orders.filter(o => o.userId === user.id)}
+                  emailVerified={user.emailVerified !== false}
+                  onCancel={handleCancelOrder}
+                  onNotify={notify}
+                />
+              ) : <Navigate to="/login" />
           } />
           <Route path="/profile" element={
             user ? <ProfilePage user={user} onUpdate={handleUpdateProfile} /> : <Navigate to="/login" />
@@ -869,7 +1044,13 @@ const AppContent: React.FC = () => {
           } />
           <Route path="/admin" element={
             user?.role === 'admin' ? (
-              <AdminDashboard products={products} orders={orders} onRefresh={refreshData} onNotify={notify} />
+              <AdminDashboard
+                products={products}
+                orders={orders}
+                customProjects={customProjects}
+                onRefresh={refreshData}
+                onNotify={notify}
+              />
             ) : (
               <div className="max-w-md mx-auto py-24 px-4 text-center">
                 <div className="bg-white border border-slate-200 rounded-2xl p-8 shadow-sm">
@@ -886,6 +1067,7 @@ const AppContent: React.FC = () => {
             )
           } />
         </Routes>
+        </div>
         )}
       </main>
 

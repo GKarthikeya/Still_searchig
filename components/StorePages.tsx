@@ -1,8 +1,16 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Product, CartItem, Category, User, Order, OrderStatus, Ad, Address, ADMIN_PHONE_NUMBER } from '../types';
+import { Product, CartItem, Category, User, Order, OrderStatus, CancelledBy, CustomProjectRequest, Ad, Address, ProductRatingSummary, Review, ADMIN_PHONE_NUMBER } from '../types';
 import { dataService, geminiService } from '../services/dataService';
-import { Link, useNavigate, Navigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { validateIndianMobile } from '../utils/phoneValidation';
+import {
+  CancelReasonModal,
+  USER_ORDER_CANCEL_REASONS,
+  USER_PROJECT_CANCEL_REASONS,
+} from './CancelReasonModal';
+import { RealStarRating, ProductReviewsSection } from './ProductReviews';
+import { UpiPaymentCard } from './UpiPaymentCard';
 
 // Icons
 const ShoppingCartIcon = () => (
@@ -12,7 +20,7 @@ const ShoppingCartIcon = () => (
 );
 
 const SearchIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5 text-gray-400">
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5">
     <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
   </svg>
 );
@@ -23,27 +31,17 @@ const HeartIcon = ({ filled = false }: { filled?: boolean }) => (
   </svg>
 );
 
-const StarRating = () => (
-  <div className="flex text-yellow-400 text-xs mb-1">
-    {[1, 2, 3, 4, 5].map(i => (
-      <svg key={i} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-3 h-3">
-        <path fillRule="evenodd" d="M10.788 3.21c.448-1.077 1.976-1.077 2.424 0l2.082 5.007 5.404.433c1.164.093 1.636 1.545.749 2.305l-4.117 3.527 1.257 5.273c.271 1.136-.964 2.033-1.96 1.425L12 18.354 7.373 21.18c-.996.608-2.231-.29-1.96-1.425l1.257-5.273-4.117-3.527c-.887-.76-.415-2.212.749-2.305l5.404-.433 2.082-5.005Z" clipRule="evenodd" />
-      </svg>
-    ))}
-    <span className="text-gray-400 ml-1">(4.8)</span>
-  </div>
-);
-
 // --- Sub-components ---
 
 export const ProductCard: React.FC<{ 
   product: Product; 
   isWishlisted: boolean;
+  ratingSummary?: ProductRatingSummary;
   onAddToCart: (p: Product) => void; 
   onBuyNow: (p: Product) => void;
   onView: (p: Product) => void;
   onToggleWishlist: (p: Product) => void;
-}> = ({ product, isWishlisted, onAddToCart, onBuyNow, onView, onToggleWishlist }) => (
+}> = ({ product, isWishlisted, ratingSummary, onAddToCart, onBuyNow, onView, onToggleWishlist }) => (
   <div className="bg-white rounded-xl shadow-sm hover:shadow-xl transition-all duration-300 border border-gray-100 overflow-hidden group flex flex-col h-full animate-slide-up relative">
     <button 
       onClick={(e) => { e.stopPropagation(); onToggleWishlist(product); }}
@@ -67,7 +65,11 @@ export const ProductCard: React.FC<{
         <div className="flex justify-between items-start">
            <h3 className="font-semibold text-base md:text-lg text-gray-800 line-clamp-1 group-hover:text-blue-600 transition-colors">{product.name}</h3>
         </div>
-        <StarRating />
+        <RealStarRating
+          rating={ratingSummary?.average || 0}
+          count={ratingSummary?.count || 0}
+          size="sm"
+        />
         <p className="text-xs md:text-sm text-gray-500 line-clamp-2 mt-1">{product.description}</p>
       </div>
       <div className="mt-4">
@@ -95,7 +97,12 @@ export const ProductCard: React.FC<{
 
 // --- Helpers for Order Tracking ---
 
-const OrderTrackingStepper: React.FC<{ status: OrderStatus }> = ({ status }) => {
+const OrderTrackingStepper: React.FC<{
+  status: OrderStatus;
+  cancellationReason?: string;
+  cancelledBy?: CancelledBy;
+  cancelledAt?: string;
+}> = ({ status, cancellationReason, cancelledBy, cancelledAt }) => {
   const steps = [
     { label: 'Order Placed', status: 'Pending' },
     { label: 'Processing', status: 'Processing' },
@@ -110,11 +117,25 @@ const OrderTrackingStepper: React.FC<{ status: OrderStatus }> = ({ status }) => 
   if (isCancelled) {
       return (
           <div className="w-full py-6">
-              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl flex items-center gap-3">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6">
+              <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-4 rounded-xl flex items-start gap-3">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6 shrink-0 mt-0.5 text-red-600">
                     <path fillRule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25zm-1.72 6.97a.75.75 0 10-1.06 1.06L10.94 12l-1.72 1.72a.75.75 0 101.06 1.06L12 13.06l1.72 1.72a.75.75 0 101.06-1.06L13.06 12l1.72-1.72a.75.75 0 10-1.06-1.06L12 10.94l-1.72-1.72z" clipRule="evenodd" />
                   </svg>
-                  <span className="font-bold">This order has been cancelled.</span>
+                  <div className="space-y-1">
+                    <div className="font-bold">
+                      This order has been cancelled{cancelledBy === 'admin' ? ' by the store' : cancelledBy === 'user' ? ' by you' : ''}.
+                    </div>
+                    {cancellationReason && (
+                      <div className="text-sm text-red-700">
+                        <span className="font-semibold">Reason:</span> {cancellationReason}
+                      </div>
+                    )}
+                    {cancelledAt && !Number.isNaN(new Date(cancelledAt).getTime()) && (
+                      <div className="text-xs text-red-600/80">
+                        Cancelled on {new Date(cancelledAt).toLocaleString('en-IN')}
+                      </div>
+                    )}
+                  </div>
               </div>
           </div>
       )
@@ -166,12 +187,14 @@ const OrderTrackingStepper: React.FC<{ status: OrderStatus }> = ({ status }) => 
 export const HomePage: React.FC<{
   products: Product[];
   wishlist: string[];
+  reviewRatings?: Record<string, ProductRatingSummary>;
   onAddToCart: (p: Product) => void;
   onBuyNow: (p: Product) => void;
   onViewProduct: (p: Product) => void;
   onToggleWishlist: (p: Product) => void;
   onOpenProjectInquiry?: () => void;
-}> = ({ products, wishlist, onAddToCart, onBuyNow, onViewProduct, onToggleWishlist, onOpenProjectInquiry }) => {
+  isNavbarVisible?: boolean;
+}> = ({ products, wishlist, reviewRatings, onAddToCart, onBuyNow, onViewProduct, onToggleWishlist, onOpenProjectInquiry, isNavbarVisible = true }) => {
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('All');
@@ -497,30 +520,48 @@ export const HomePage: React.FC<{
         </div>
       )}
 
-      <div className="sticky top-0 z-20 bg-gray-50/90 backdrop-blur-md border-b border-gray-200 py-4" id="store-section">
-        <div className="max-w-[1600px] mx-auto px-4 flex flex-col md:flex-row gap-4 items-center justify-between">
+      <div
+        className={`sticky z-20 bg-slate-50/75 backdrop-blur-xl backdrop-saturate-150 border-b border-slate-200/70 py-3.5 md:py-4 transition-[top] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          isNavbarVisible ? 'top-14 md:top-16' : 'top-0'
+        }`}
+        id="store-section"
+      >
+        <div className="max-w-[1600px] mx-auto px-4 flex flex-col md:flex-row gap-3 md:gap-4 items-center justify-between">
           <div className="relative w-full md:w-96 group">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none transition-colors group-focus-within:text-blue-500 text-gray-400">
+            <div className="absolute inset-y-0 left-0 pl-3.5 z-10 flex items-center pointer-events-none text-slate-600 group-focus-within:text-blue-600 transition-colors duration-150">
               <SearchIcon />
             </div>
             <input
               type="text"
               placeholder="Search components..."
-              className="pl-10 w-full py-2.5 px-4 rounded-full border border-gray-200 bg-white/80 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all shadow-sm text-sm"
+              className="pl-11 pr-9 w-full py-2.5 rounded-full border border-slate-200/90 bg-white/90 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:border-transparent focus:outline-none transition-all duration-150 shadow-sm text-sm text-slate-900 placeholder:text-slate-400"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                aria-label="Clear search"
+                className="absolute inset-y-0 right-0 pr-3 z-10 flex items-center text-slate-400 hover:text-slate-700 transition-colors"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            )}
           </div>
 
           <div className="flex w-full md:w-auto items-center gap-2 overflow-x-auto no-scrollbar pb-1 md:pb-0 mask-image-r">
             {['All', Category.COMPONENT, Category.PROJECT, Category.TOOL].map(cat => (
               <button
                 key={cat}
+                type="button"
                 onClick={() => setFilterCategory(cat)}
-                className={`px-4 py-1.5 rounded-full text-xs md:text-sm font-semibold whitespace-nowrap transition-all flex-shrink-0 border ${
+                className={`px-4 py-1.5 min-h-[38px] rounded-full text-xs md:text-sm font-semibold whitespace-nowrap transition-all duration-150 active:scale-95 flex-shrink-0 border ${
                   filterCategory === cat
-                    ? 'bg-slate-900 text-white border-slate-900 shadow-md'
-                    : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                    : 'bg-white/80 backdrop-blur-sm text-slate-600 border-slate-200/80 hover:bg-white hover:text-slate-900'
                 }`}
               >
                 {cat}
@@ -530,7 +571,7 @@ export const HomePage: React.FC<{
 
           <div className="w-full md:w-auto">
              <select
-               className="w-full md:w-auto p-2 px-4 rounded-lg border-none bg-white text-sm font-medium text-gray-600 focus:outline-none cursor-pointer shadow-sm hover:bg-gray-50 transition"
+               className="w-full md:w-auto min-h-[38px] p-2 px-4 rounded-lg border border-slate-200/70 bg-white/80 backdrop-blur-sm text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer shadow-sm hover:bg-white transition-all duration-150"
                value={sortOrder}
                onChange={(e) => setSortOrder(e.target.value as any)}
              >
@@ -554,6 +595,7 @@ export const HomePage: React.FC<{
                 key={p.id}
                 product={p}
                 isWishlisted={wishlist.includes(p.id)}
+                ratingSummary={reviewRatings?.[p.id]}
                 onAddToCart={onAddToCart}
                 onBuyNow={onBuyNow}
                 onView={onViewProduct}
@@ -566,7 +608,7 @@ export const HomePage: React.FC<{
 
       {onOpenProjectInquiry && (
         <section className="max-w-[1600px] mx-auto px-4 pt-6 md:pt-8">
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 md:p-10 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+          <div className="bg-white/80 backdrop-blur-xl backdrop-saturate-150 border border-slate-200/80 rounded-2xl p-6 md:p-10 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-6">
             <div className="max-w-2xl">
               <div className="text-xs font-semibold text-blue-700 mb-2">
                 Custom College Projects · Ready-Made &amp; Delivered
@@ -582,13 +624,13 @@ export const HomePage: React.FC<{
               <button
                 type="button"
                 onClick={onOpenProjectInquiry}
-                className="h-11 px-6 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors shadow-sm whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                className="h-11 px-6 rounded-lg bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white text-sm font-semibold transition-all duration-150 shadow-sm whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
               >
                 Describe Your Project
               </button>
               <Link
                 to="/ideas"
-                className="h-11 px-5 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold transition-colors flex items-center justify-center whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                className="h-11 px-5 rounded-lg bg-white/90 hover:bg-white active:scale-[0.98] text-slate-800 border border-slate-300 text-sm font-semibold transition-all duration-150 flex items-center justify-center whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
                 Browse Project Ideas
               </Link>
@@ -603,11 +645,12 @@ export const HomePage: React.FC<{
 export const WishlistPage: React.FC<{
   products: Product[];
   wishlist: string[];
+  reviewRatings?: Record<string, ProductRatingSummary>;
   onAddToCart: (p: Product) => void;
   onBuyNow: (p: Product) => void;
   onViewProduct: (p: Product) => void;
   onToggleWishlist: (p: Product) => void;
-}> = ({ products, wishlist, onAddToCart, onBuyNow, onViewProduct, onToggleWishlist }) => {
+}> = ({ products, wishlist, reviewRatings, onAddToCart, onBuyNow, onViewProduct, onToggleWishlist }) => {
   const wishlistedProducts = products.filter(p => wishlist.includes(p.id));
 
   return (
@@ -628,6 +671,7 @@ export const WishlistPage: React.FC<{
               key={p.id}
               product={p}
               isWishlisted={true}
+              ratingSummary={reviewRatings?.[p.id]}
               onAddToCart={onAddToCart}
               onBuyNow={onBuyNow}
               onView={onViewProduct}
@@ -643,18 +687,53 @@ export const WishlistPage: React.FC<{
 export const ProductDetailPage: React.FC<{
   allProducts: Product[];
   wishlist: string[];
+  user?: User | null;
+  orders?: Order[];
+  reviewRatings?: Record<string, ProductRatingSummary>;
+  onReviewStatsChange?: (productId: string, summary: ProductRatingSummary) => void;
+  onNotify?: (message: string, type: 'success' | 'error') => void;
   onAddToCart: (p: Product) => void;
   onBuyNow: (p: Product) => void;
   onViewProduct: (p: Product) => void;
   onToggleWishlist: (p: Product) => void;
-}> = ({ allProducts, wishlist, onAddToCart, onBuyNow, onViewProduct, onToggleWishlist }) => {
+}> = ({
+  allProducts,
+  wishlist,
+  user = null,
+  orders = [],
+  reviewRatings,
+  onReviewStatsChange,
+  onNotify,
+  onAddToCart,
+  onBuyNow,
+  onViewProduct,
+  onToggleWishlist,
+}) => {
   const { id } = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
+  const [autoOpenReview, setAutoOpenReview] = useState(false);
   
   const product = allProducts.find(p => p.id === id);
   const isWishlisted = product ? wishlist.includes(product.id) : false;
+
+  const verifiedOrderId = useMemo(() => {
+    if (!user || !product) return null;
+    const match = orders
+      .filter(
+        (o) =>
+          o.userId === user.id &&
+          o.status !== 'Cancelled' &&
+          o.items.some((item) => item.id === product.id)
+      )
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
+    return match ? match.id : null;
+  }, [orders, user, product]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -662,6 +741,85 @@ export const ProductDetailPage: React.FC<{
     setIsFullScreen(false);
     setIsZoomed(false);
   }, [id]);
+
+  useEffect(() => {
+    if (searchParams.get('review') === '1') {
+      setAutoOpenReview(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('review');
+      setSearchParams(next, { replace: true });
+      window.setTimeout(() => {
+        document.getElementById('customer-reviews')?.scrollIntoView({ behavior: 'smooth' });
+      }, 180);
+    }
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!product) return;
+    let active = true;
+    setLoadingReviews(true);
+    setReviewsError(null);
+    dataService
+      .getProductReviews(product.id)
+      .then((list) => {
+        if (!active) return;
+        setReviews(list);
+        if (onReviewStatsChange) {
+          const count = list.length;
+          const average = count > 0 ? Number((list.reduce((s, r) => s + r.rating, 0) / count).toFixed(1)) : 0;
+          onReviewStatsChange(product.id, { average, count });
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.warn('Could not load product reviews:', err);
+        setReviews([]);
+        setReviewsError('Customer reviews could not be loaded right now (please ensure updated Firestore rules are deployed).');
+      })
+      .finally(() => {
+        if (active) setLoadingReviews(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [product?.id]);
+
+  const handleReviewSaved = (saved: Review) => {
+    setReviews((prev) => {
+      const exists = prev.some((r) => r.id === saved.id);
+      const next = exists ? prev.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...prev];
+      next.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      if (product && onReviewStatsChange) {
+        const count = next.length;
+        const average = count > 0 ? Number((next.reduce((s, r) => s + r.rating, 0) / count).toFixed(1)) : 0;
+        onReviewStatsChange(product.id, { average, count });
+      }
+      return next;
+    });
+  };
+
+  const handleReviewDeleted = (reviewId: string) => {
+    setReviews((prev) => {
+      const next = prev.filter((r) => r.id !== reviewId);
+      if (product && onReviewStatsChange) {
+        const count = next.length;
+        const average = count > 0 ? Number((next.reduce((s, r) => s + r.rating, 0) / count).toFixed(1)) : 0;
+        onReviewStatsChange(product.id, { average, count });
+      }
+      return next;
+    });
+  };
+
+  const liveRatingSummary: ProductRatingSummary = useMemo(() => {
+    if (reviews.length > 0) {
+      const sum = reviews.reduce((acc, r) => acc + r.rating, 0);
+      return { average: Number((sum / reviews.length).toFixed(1)), count: reviews.length };
+    }
+    if (product && !loadingReviews && !reviewsError) {
+      return { average: 0, count: 0 };
+    }
+    return product && reviewRatings?.[product.id] ? reviewRatings[product.id] : { average: 0, count: 0 };
+  }, [reviews, product, loadingReviews, reviewsError, reviewRatings]);
 
   if (!product) return <div className="p-10 text-center">Product not found. <Link to="/" className="text-blue-500 underline">Go Home</Link></div>;
 
@@ -758,7 +916,12 @@ export const ProductDetailPage: React.FC<{
               <span className="bg-blue-100 text-blue-800 text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wide">
                 {product.category}
               </span>
-              <StarRating />
+              <RealStarRating
+                rating={liveRatingSummary.average}
+                count={liveRatingSummary.count}
+                size="md"
+                onClick={() => document.getElementById('customer-reviews')?.scrollIntoView({ behavior: 'smooth' })}
+              />
             </div>
             <h1 className="text-2xl md:text-4xl font-extrabold text-gray-900 mb-4 leading-tight">{product.name}</h1>
             <p className="text-gray-600 mb-6 md:mb-8 text-base md:text-lg leading-relaxed">{product.description}</p>
@@ -790,6 +953,20 @@ export const ProductDetailPage: React.FC<{
         </div>
       </div>
       
+      <ProductReviewsSection
+        product={product}
+        user={user}
+        verifiedOrderId={verifiedOrderId}
+        reviews={reviews}
+        loading={loadingReviews}
+        loadError={reviewsError}
+        autoOpenComposer={autoOpenReview}
+        onAutoOpenConsumed={() => setAutoOpenReview(false)}
+        onReviewSaved={handleReviewSaved}
+        onReviewDeleted={handleReviewDeleted}
+        onNotify={onNotify}
+      />
+      
       {relatedProducts.length > 0 && (
         <div className="animate-fade-in">
           <h2 className="text-xl md:text-2xl font-bold text-gray-900 mb-6 flex items-center gap-2">
@@ -802,6 +979,7 @@ export const ProductDetailPage: React.FC<{
                 key={p.id} 
                 product={p} 
                 isWishlisted={wishlist.includes(p.id)}
+                ratingSummary={reviewRatings?.[p.id]}
                 onAddToCart={onAddToCart} 
                 onBuyNow={onBuyNow} 
                 onView={onViewProduct} 
@@ -1052,7 +1230,7 @@ function formatAuthError(err: unknown): { message: string; canOfferRedirect: boo
       case 'auth/unauthorized-domain': {
          const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
          return {
-            message: `This domain (${host}) is not authorized for Sign-In yet. Add it under Firebase Console → Authentication → Settings → Authorized domains.`,
+            message: `Google Sign-In is not enabled for ${host} yet. Add this domain under Firebase Console → Authentication → Settings → Authorized domains, or sign in with Email & Password above.`,
             canOfferRedirect: false,
          };
       }
@@ -1079,7 +1257,7 @@ export interface AuthPageProps {
    onGoogleSignIn: () => Promise<void>;
    onGoogleRedirectSignIn?: () => Promise<void>;
    onEmailSignIn: (email: string, password: string) => Promise<void>;
-   onEmailSignUp: (name: string, email: string, password: string) => Promise<void>;
+   onEmailSignUp: (name: string, email: string, password: string, phone: string) => Promise<void>;
    onPasswordReset: (email: string) => Promise<void>;
 }
 
@@ -1093,6 +1271,8 @@ export const LoginPage: React.FC<AuthPageProps> = ({
 }) => {
    const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
    const [name, setName] = useState('');
+   const [phone, setPhone] = useState('');
+   const [phoneTouched, setPhoneTouched] = useState(false);
    const [email, setEmail] = useState('');
    const [password, setPassword] = useState('');
    const [showPassword, setShowPassword] = useState(false);
@@ -1103,10 +1283,13 @@ export const LoginPage: React.FC<AuthPageProps> = ({
    const inApp = useMemo(() => isInAppBrowser(), []);
    const standalone = useMemo(() => isStandaloneWindow(), []);
 
+   const phoneCheck = useMemo(() => validateIndianMobile(phone), [phone]);
+
    const switchMode = (next: 'signin' | 'signup') => {
       setMode(next);
       setError(null);
       setInfo(null);
+      setPhoneTouched(false);
    };
 
    const handleEmailSubmit = async (e: React.FormEvent) => {
@@ -1114,6 +1297,17 @@ export const LoginPage: React.FC<AuthPageProps> = ({
       setError(null);
       setInfo(null);
       const trimmedEmail = email.trim();
+
+      if (mode === 'signin' && trimmedEmail && !trimmedEmail.includes('@')) {
+         const asPhone = validateIndianMobile(trimmedEmail);
+         if (!asPhone.valid) {
+            setError(asPhone.error || 'Please enter a valid email address.');
+         } else {
+            setError('Please sign in with your registered email address (mobile numbers are saved on your profile during Create Account).');
+         }
+         return;
+      }
+
       if (!trimmedEmail || !password) {
          setError('Please enter your email and password.');
          return;
@@ -1123,18 +1317,30 @@ export const LoginPage: React.FC<AuthPageProps> = ({
             setError('Please enter your full name.');
             return;
          }
+         setPhoneTouched(true);
+         const validatedPhone = validateIndianMobile(phone);
+         if (!validatedPhone.valid) {
+            setError(validatedPhone.error || 'Please enter a valid 10-digit Indian mobile number.');
+            return;
+         }
          if (password.length < 6) {
             setError('Password must be at least 6 characters long.');
             return;
          }
+         setLoading(true);
+         try {
+            await onEmailSignUp(name.trim(), trimmedEmail, password, validatedPhone.normalized);
+         } catch (err) {
+            console.error(err);
+            setError(formatAuthError(err).message);
+         } finally {
+            setLoading(false);
+         }
+         return;
       }
       setLoading(true);
       try {
-         if (mode === 'signup') {
-            await onEmailSignUp(name.trim(), trimmedEmail, password);
-         } else {
-            await onEmailSignIn(trimmedEmail, password);
-         }
+         await onEmailSignIn(trimmedEmail, password);
       } catch (err) {
          console.error(err);
          setError(formatAuthError(err).message);
@@ -1170,7 +1376,12 @@ export const LoginPage: React.FC<AuthPageProps> = ({
       try {
          await onGoogleSignIn();
       } catch (err) {
-         console.error(err);
+         const code = (err as { code?: string } | null)?.code;
+         if (code === 'auth/unauthorized-domain' || code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+            console.warn('Google sign-in stopped:', code);
+         } else {
+            console.error(err);
+         }
          const formatted = formatAuthError(err);
          setError(formatted.message);
          if (formatted.canOfferRedirect && standalone && onGoogleRedirectSignIn) {
@@ -1188,7 +1399,12 @@ export const LoginPage: React.FC<AuthPageProps> = ({
       try {
          await onGoogleRedirectSignIn();
       } catch (err) {
-         console.error(err);
+         const code = (err as { code?: string } | null)?.code;
+         if (code === 'auth/unauthorized-domain' || code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+            console.warn('Redirect sign-in stopped:', code);
+         } else {
+            console.error(err);
+         }
          setError(formatAuthError(err).message);
          setLoading(false);
       }
@@ -1249,22 +1465,73 @@ export const LoginPage: React.FC<AuthPageProps> = ({
 
             <form onSubmit={handleEmailSubmit} className="space-y-4">
                {mode === 'signup' && (
-                  <div>
-                     <label className="block text-xs font-bold text-slate-700 mb-1.5" htmlFor="auth-name">
-                        Full Name
-                     </label>
-                     <input
-                        id="auth-name"
-                        type="text"
-                        autoComplete="name"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="e.g. Rahul Patil"
-                        maxLength={120}
-                        className="input-primary"
-                        required
-                     />
-                  </div>
+                  <>
+                     <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5" htmlFor="auth-name">
+                           Full Name
+                        </label>
+                        <input
+                           id="auth-name"
+                           type="text"
+                           autoComplete="name"
+                           value={name}
+                           onChange={(e) => setName(e.target.value)}
+                           placeholder="e.g. Rahul Patil"
+                           maxLength={120}
+                           className="input-primary"
+                           required
+                        />
+                     </div>
+
+                     <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5" htmlFor="auth-phone">
+                           Indian Mobile Number
+                        </label>
+                        <div className="flex items-stretch">
+                           <span className="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-slate-300 bg-slate-50 text-sm font-bold text-slate-700 select-none shrink-0">
+                              +91
+                           </span>
+                           <input
+                              id="auth-phone"
+                              type="tel"
+                              inputMode="tel"
+                              autoComplete="tel-national"
+                              value={phone}
+                              onChange={(e) => {
+                                 setPhone(e.target.value);
+                                 if (!phoneTouched && e.target.value.length >= 10) setPhoneTouched(true);
+                              }}
+                              onBlur={() => setPhoneTouched(true)}
+                              placeholder="98765 43210"
+                              maxLength={18}
+                              aria-invalid={phoneTouched && !phoneCheck.valid}
+                              className={`input-primary !rounded-l-none ${
+                                 phoneTouched && phone.trim()
+                                    ? phoneCheck.valid
+                                       ? '!border-emerald-500 focus:!border-emerald-600 focus:!shadow-[0_0_0_3px_rgba(16,185,129,0.15)]'
+                                       : '!border-red-400 focus:!border-red-500 focus:!shadow-[0_0_0_3px_rgba(239,68,68,0.15)]'
+                                    : ''
+                              }`}
+                              required
+                           />
+                        </div>
+                        {phoneTouched && phone.trim() ? (
+                           phoneCheck.valid ? (
+                              <p className="mt-1.5 text-xs font-medium text-emerald-700">
+                                 Valid Indian mobile number ({phoneCheck.normalized})
+                              </p>
+                           ) : (
+                              <p className="mt-1.5 text-xs font-medium text-red-600">
+                                 {phoneCheck.error}
+                              </p>
+                           )
+                        ) : (
+                           <p className="mt-1.5 text-[11px] text-slate-400">
+                              10-digit mobile number starting with 6, 7, 8, or 9.
+                           </p>
+                        )}
+                     </div>
+                  </>
                )}
 
                <div>
@@ -1409,21 +1676,38 @@ export const CheckoutPage: React.FC<{
   }, [user]);
 
   const [savingAddr, setSavingAddr] = useState(false);
+  const [placingOrder, setPlacingOrder] = useState(false);
   const [addrError, setAddrError] = useState<string | null>(null);
 
   if (cart.length === 0) return <Navigate to="/" />;
 
   const handleSaveAddress = async (e: React.FormEvent) => {
       e.preventDefault();
-      setSavingAddr(true);
       setAddrError(null);
+      const phoneCheck = validateIndianMobile(addrForm.phone);
+      if (!phoneCheck.valid) {
+          setAddrError(phoneCheck.error || 'Please enter a valid 10-digit Indian mobile number.');
+          return;
+      }
+      setSavingAddr(true);
       try {
-          const updatedUser = await dataService.saveUserAddress(user, addrForm);
+          const normalizedForm: Address = {
+            ...addrForm,
+            fullName: addrForm.fullName.trim(),
+            hostelBlock: addrForm.hostelBlock.trim(),
+            roomNumber: addrForm.roomNumber.trim(),
+            phone: phoneCheck.normalized,
+          };
+          const updatedUser = await dataService.saveUserAddress(user, normalizedForm);
           onUpdateUser(updatedUser);
           setIsEditingAddress(false);
       } catch (err) {
           console.error(err);
-          setAddrError('Failed to save delivery address. Please try again.');
+          setAddrError(
+            err instanceof Error && err.message && !err.message.trim().startsWith('{')
+              ? err.message
+              : 'Failed to save delivery address. Please try again.'
+          );
       } finally {
           setSavingAddr(false);
       }
@@ -1437,15 +1721,27 @@ export const CheckoutPage: React.FC<{
   }, 0);
   const total = subtotal + fees;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
+      if (placingOrder) return;
       if (!user.address || isEditingAddress) {
           setAddrError("Please click 'Save & Use This Address' first.");
           return;
       }
+      const phoneCheck = validateIndianMobile(user.address.phone);
+      if (!phoneCheck.valid) {
+          setIsEditingAddress(true);
+          setAddrError(phoneCheck.error || 'Please update to a valid 10-digit Indian mobile number.');
+          return;
+      }
 
-      const formattedAddress = `${user.address.roomNumber}, ${user.address.hostelBlock}`;
-      onPlaceOrder({ address: formattedAddress, phone: user.address.phone, payment, fullAddress: user.address });
+      setPlacingOrder(true);
+      try {
+          const formattedAddress = `${user.address.roomNumber}, ${user.address.hostelBlock}`;
+          await onPlaceOrder({ address: formattedAddress, phone: phoneCheck.normalized, payment, fullAddress: { ...user.address, phone: phoneCheck.normalized } });
+      } finally {
+          setPlacingOrder(false);
+      }
   };
 
   return (
@@ -1482,8 +1778,8 @@ export const CheckoutPage: React.FC<{
                                <input required className="input-primary" value={addrForm.roomNumber} onChange={e => setAddrForm({...addrForm, roomNumber: e.target.value})} placeholder="e.g. 101" />
                            </div>
                            <div className="md:col-span-2">
-                               <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Phone Number</label>
-                               <input required className="input-primary" value={addrForm.phone} onChange={e => setAddrForm({...addrForm, phone: e.target.value})} />
+                               <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Indian Mobile Number</label>
+                               <input required type="tel" inputMode="tel" maxLength={18} placeholder="+91 98765 43210" className="input-primary" value={addrForm.phone} onChange={e => setAddrForm({...addrForm, phone: e.target.value})} />
                            </div>
                        </div>
                        {addrError && <div className="mt-3 text-xs text-red-600 font-semibold">{addrError}</div>}
@@ -1521,9 +1817,16 @@ export const CheckoutPage: React.FC<{
                           </div>
                           <input type="radio" name="payment" value="ONLINE" checked={payment === 'ONLINE'} onChange={e => setPayment(e.target.value)} className="accent-blue-600 w-5 h-5" />
                       </div>
-                      <div className="text-xs text-gray-500 font-medium">Pay via UPI, Cards or Netbanking for contactless delivery.</div>
+                      <div className="text-xs text-gray-500 font-medium">Pay via PhonePe, Google Pay, Paytm, or any UPI app.</div>
                   </label>
                </div>
+
+               {payment === 'ONLINE' && (
+                 <UpiPaymentCard
+                   amount={total}
+                   note={`Still Searching Order (${cart.reduce((acc, i) => acc + i.quantity, 0)} items)`}
+                 />
+               )}
             </div>
          </div>
 
@@ -1553,9 +1856,10 @@ export const CheckoutPage: React.FC<{
             </div>
             <button 
                 onClick={handleSubmit}
-                className={`w-full text-white py-4 rounded-xl font-bold transition shadow-lg active:scale-95 flex items-center justify-center gap-2 ${!user.address || isEditingAddress ? 'bg-gray-400 hover:bg-gray-500' : 'bg-slate-900 hover:bg-slate-800'}`}
+                disabled={placingOrder}
+                className={`w-full text-white py-4 rounded-xl font-bold transition shadow-lg active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 ${!user.address || isEditingAddress ? 'bg-gray-400 hover:bg-gray-500' : 'bg-slate-900 hover:bg-slate-800'}`}
             >
-                <span>Place Order</span>
+                <span>{placingOrder ? 'Placing Order...' : 'Place Order'}</span>
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
             </button>
             <p className="text-center text-xs text-gray-400 mt-4 flex items-center justify-center gap-1">
@@ -1568,17 +1872,18 @@ export const CheckoutPage: React.FC<{
   );
 };
 
-export const OrderSuccessPage: React.FC = () => {
+export const OrderSuccessPage: React.FC<{ orders?: Order[] }> = ({ orders = [] }) => {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const order = orders.find((o) => o.id === id);
 
     return (
-        <div className="fixed inset-0 bg-white z-[100] flex flex-col items-center justify-center p-6 text-center animate-fade-in">
+        <div className="fixed inset-0 bg-white z-[100] flex flex-col items-center justify-center p-6 text-center animate-fade-in overflow-y-auto">
             {/* Main Icon */}
-            <div className="relative mb-10">
-                <div className="w-32 h-32 bg-green-50 rounded-full flex items-center justify-center animate-pulse">
-                    <div className="w-24 h-24 bg-green-500 rounded-full flex items-center justify-center shadow-lg transform transition-transform hover:scale-105 duration-300">
-                        <svg xmlns="http://www.w3.org/2000/svg" className="w-16 h-16 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+            <div className="relative mb-8">
+                <div className="w-28 h-28 bg-green-50 rounded-full flex items-center justify-center animate-pulse">
+                    <div className="w-20 h-20 bg-green-500 rounded-full flex items-center justify-center shadow-lg transform transition-transform hover:scale-105 duration-300">
+                        <svg xmlns="http://www.w3.org/2000/svg" className="w-12 h-12 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
                             <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                         </svg>
                     </div>
@@ -1586,40 +1891,53 @@ export const OrderSuccessPage: React.FC = () => {
             </div>
 
             {/* Content */}
-            <h1 className="text-3xl font-bold text-green-600 mb-4 tracking-tight">
+            <h1 className="text-3xl font-bold text-green-600 mb-3 tracking-tight">
                 Order Placed Successfully
             </h1>
-            <p className="text-gray-500 max-w-sm mx-auto mb-12 text-lg leading-relaxed">
+            <p className="text-gray-500 max-w-sm mx-auto mb-8 text-base leading-relaxed">
                 Our team will contact you if any further details are needed for your delivery.
             </p>
 
             {/* Buttons */}
-            <div className="w-full max-w-xs space-y-4">
+            <div className="w-full max-w-xs space-y-3">
+                <button 
+                    onClick={() => navigate(`/order/${id}`)}
+                    className="w-full bg-amber-400 hover:bg-amber-500 text-slate-900 py-3.5 rounded-lg font-bold text-base shadow-sm transition-all active:scale-95"
+                >
+                    {order && order.items.length > 0 ? 'View Order & Write a Review' : 'View Order'}
+                </button>
                 <button 
                     onClick={() => navigate('/orders')}
-                    className="w-full bg-[#2bb2bb] hover:bg-[#249ba4] text-white py-4 rounded-lg font-bold text-lg shadow-md transition-all active:scale-95"
+                    className="w-full bg-[#2bb2bb] hover:bg-[#249ba4] text-white py-3.5 rounded-lg font-bold text-base shadow-md transition-all active:scale-95"
                 >
-                    View Orders
+                    My Orders
                 </button>
                 <button 
                     onClick={() => navigate('/')}
-                    className="w-full bg-white border-2 border-[#2bb2bb] text-[#2bb2bb] hover:bg-[#2bb2bb]/5 py-4 rounded-lg font-bold text-lg transition-all active:scale-95"
+                    className="w-full bg-white border-2 border-[#2bb2bb] text-[#2bb2bb] hover:bg-[#2bb2bb]/5 py-3.5 rounded-lg font-bold text-base transition-all active:scale-95"
                 >
                     Continue Shopping
                 </button>
             </div>
 
-            {/* Order ID Helper (Optional) */}
-            <p className="mt-10 text-gray-300 text-xs">
+            {/* Order ID Helper */}
+            <p className="mt-8 text-gray-400 text-xs">
                 Order Ref: #{id?.slice(-6).toUpperCase()}
             </p>
         </div>
     );
 };
 
-export const OrderDetailPage: React.FC<{ orders: Order[] }> = ({ orders }) => {
+export const OrderDetailPage: React.FC<{
+  orders: Order[];
+  emailVerified?: boolean;
+  onCancel?: (orderId: string, reason: string) => Promise<void>;
+  onNotify?: (message: string, type: 'success' | 'error') => void;
+}> = ({ orders, emailVerified = true, onCancel, onNotify }) => {
     const { id } = useParams<{ id: string }>();
+    const navigate = useNavigate();
     const [adminPhone, setAdminPhone] = useState(ADMIN_PHONE_NUMBER);
+    const [showCancelModal, setShowCancelModal] = useState(false);
     const order = orders.find(o => o.id === id);
 
     useEffect(() => {
@@ -1662,11 +1980,26 @@ export const OrderDetailPage: React.FC<{ orders: Order[] }> = ({ orders }) => {
                             <h1 className="text-2xl font-bold text-gray-900">Order #{order.id.slice(-6)}</h1>
                             <p className="text-gray-500 text-sm mt-1">Placed on {new Date(order.date).toLocaleString()}</p>
                         </div>
-                        <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-                            {order.expectedDeliveryDate && (
+                        <div className="flex flex-wrap gap-2.5 items-center">
+                            {order.expectedDeliveryDate && order.status !== 'Cancelled' && order.status !== 'Delivered' && (
                                 <div className="bg-blue-50 text-blue-700 px-4 py-2 rounded-lg text-sm font-bold border border-blue-100">
                                     Expected: {new Date(order.expectedDeliveryDate).toDateString()}
                                 </div>
+                            )}
+                            {order.status === 'Pending' && onCancel && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (!emailVerified) {
+                                        onNotify?.('Please verify your email address before cancelling an order.', 'error');
+                                        return;
+                                      }
+                                      setShowCancelModal(true);
+                                    }}
+                                    className="px-4 py-2 rounded-lg text-sm font-bold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 transition"
+                                >
+                                    Cancel Order
+                                </button>
                             )}
                             <button 
                                 onClick={() => window.open(trackUrl, '_blank')}
@@ -1680,7 +2013,12 @@ export const OrderDetailPage: React.FC<{ orders: Order[] }> = ({ orders }) => {
                         </div>
                     </div>
 
-                    <OrderTrackingStepper status={order.status} />
+                    <OrderTrackingStepper
+                      status={order.status}
+                      cancellationReason={order.cancellationReason}
+                      cancelledBy={order.cancelledBy}
+                      cancelledAt={order.cancelledAt}
+                    />
 
                     {order.status === 'Delivered' && (
                       <div className="mt-8 bg-green-50 border border-green-200 rounded-xl p-6 text-center animate-fade-in">
@@ -1690,28 +2028,59 @@ export const OrderDetailPage: React.FC<{ orders: Order[] }> = ({ orders }) => {
                            </svg>
                         </div>
                         <h3 className="text-xl font-bold text-green-800 mb-2">Order Delivered Successfully</h3>
-                        <p className="text-green-700 mb-6">We hope you enjoy your purchase! Would you like to rate your experience?</p>
-                        <button 
-                            onClick={() => alert("Thank you for your feedback! (Review system coming soon)")}
-                            className="bg-green-600 text-white px-6 py-2.5 rounded-lg font-bold shadow hover:bg-green-700 transition"
-                        >
-                          Write a Review
-                        </button>
+                        <p className="text-green-700 mb-6">Share your experience and upload photos of your product for other students.</p>
+                        {order.items.length > 0 && (
+                          <button 
+                              type="button"
+                              onClick={() => navigate(`/product/${order.items[0].id}?review=1`)}
+                              className="bg-amber-400 hover:bg-amber-500 text-slate-900 px-6 py-2.5 rounded-lg font-bold shadow-sm transition"
+                          >
+                            Write a Review
+                          </button>
+                        )}
                       </div>
                     )}
                 </div>
+
+                {onCancel && (
+                  <CancelReasonModal
+                    isOpen={showCancelModal}
+                    title={`Cancel Order #${order.id.slice(-6)}`}
+                    subtitle="Please let us know why you are cancelling. This will immediately update the order for our admin team."
+                    reasons={USER_ORDER_CANCEL_REASONS}
+                    keepLabel="Keep Order"
+                    confirmLabel="Cancel Order"
+                    onClose={() => setShowCancelModal(false)}
+                    onConfirm={(reason) => onCancel(order.id, reason)}
+                  />
+                )}
 
                 <div className="p-6 md:p-8 grid md:grid-cols-2 gap-8">
                     <div>
                         <h3 className="text-sm font-bold text-gray-500 uppercase mb-4">Items in Order</h3>
                         <div className="space-y-4">
                             {order.items.map(item => (
-                                <div key={item.id} className="flex gap-4">
-                                    <img src={item.images[0]} alt={item.name} referrerPolicy="no-referrer" className="w-16 h-16 rounded-lg object-cover bg-gray-50 border border-gray-100" />
-                                    <div>
-                                        <h4 className="font-bold text-gray-900 text-sm line-clamp-1">{item.name}</h4>
-                                        <div className="text-xs text-gray-500 mt-1">Qty: {item.quantity} × ₹{item.price}</div>
-                                        <div className="font-bold text-slate-900 text-sm mt-1">₹{item.price * item.quantity}</div>
+                                <div key={item.id} className="flex gap-4 items-start justify-between">
+                                    <div className="flex gap-4 min-w-0">
+                                        <Link to={`/product/${item.id}`} className="shrink-0">
+                                            <img src={item.images[0]} alt={item.name} referrerPolicy="no-referrer" className="w-16 h-16 rounded-lg object-cover bg-gray-50 border border-gray-100" />
+                                        </Link>
+                                        <div className="min-w-0">
+                                            <Link to={`/product/${item.id}`} className="font-bold text-gray-900 hover:text-blue-600 text-sm line-clamp-1">
+                                                {item.name}
+                                            </Link>
+                                            <div className="text-xs text-gray-500 mt-1">Qty: {item.quantity} × ₹{item.price}</div>
+                                            <div className="font-bold text-slate-900 text-sm mt-1">₹{item.price * item.quantity}</div>
+                                            {order.status !== 'Cancelled' && (
+                                              <button
+                                                type="button"
+                                                onClick={() => navigate(`/product/${item.id}?review=1`)}
+                                                className="mt-2 inline-flex items-center gap-1 px-3 py-1 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold transition"
+                                              >
+                                                Write a Review
+                                              </button>
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
                             ))}
@@ -1746,82 +2115,298 @@ export const OrderDetailPage: React.FC<{ orders: Order[] }> = ({ orders }) => {
     );
 };
 
-export const OrderHistoryPage: React.FC<{ orders: Order[], onCancel: (id: string) => void }> = ({ orders, onCancel }) => {
+export const OrderHistoryPage: React.FC<{
+  orders: Order[];
+  customProjects?: CustomProjectRequest[];
+  emailVerified?: boolean;
+  onCancel: (id: string, reason: string) => Promise<void>;
+  onCancelProject?: (id: string, reason: string) => Promise<void>;
+  onOpenProjectInquiry?: () => void;
+  onNotify?: (message: string, type: 'success' | 'error') => void;
+}> = ({
+  orders,
+  customProjects = [],
+  emailVerified = true,
+  onCancel,
+  onCancelProject,
+  onOpenProjectInquiry,
+  onNotify,
+}) => {
+    const [activeTab, setActiveTab] = useState<'orders' | 'projects'>('orders');
+    const [cancelTarget, setCancelTarget] = useState<{
+      type: 'order' | 'project';
+      id: string;
+      label: string;
+    } | null>(null);
+
     const sortedOrders = [...orders].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const sortedProjects = [...customProjects].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     const navigate = useNavigate();
+
+    const openCancelOrder = (order: Order) => {
+      if (!emailVerified) {
+        onNotify?.('Please verify your email address before cancelling an order.', 'error');
+        return;
+      }
+      setCancelTarget({
+        type: 'order',
+        id: order.id,
+        label: `Order #${order.id.slice(-6)}`,
+      });
+    };
+
+    const openCancelProject = (project: CustomProjectRequest) => {
+      if (!emailVerified) {
+        onNotify?.('Please verify your email address before cancelling a project request.', 'error');
+        return;
+      }
+      setCancelTarget({
+        type: 'project',
+        id: project.id,
+        label: project.title,
+      });
+    };
+
+    const handleConfirmCancel = async (reason: string) => {
+      if (!cancelTarget) return;
+      if (cancelTarget.type === 'order') {
+        await onCancel(cancelTarget.id, reason);
+      } else if (onCancelProject) {
+        await onCancelProject(cancelTarget.id, reason);
+      }
+    };
+
+    const canCancelProject = (status: CustomProjectRequest['status']) =>
+      status === 'New' || status === 'Reviewed' || status === 'Contacted';
 
     return (
         <div className="max-w-4xl mx-auto px-4 py-8">
-            <h1 className="text-2xl md:text-3xl font-bold mb-6 md:mb-8 text-gray-900">Order History</h1>
-            <div className="space-y-6">
-                {sortedOrders.length === 0 ? (
-                    <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-gray-200">
-                        <p className="text-gray-500 mb-4">You haven't placed any orders yet.</p>
-                        <Link to="/" className="text-blue-600 font-bold hover:underline">Start Shopping</Link>
-                    </div>
-                ) : (
-                    sortedOrders.map(order => (
-                        <div key={order.id} className="bg-white border border-gray-100 rounded-2xl p-6 shadow-sm hover:shadow-md transition">
-                            <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 pb-4 border-b border-gray-50 gap-4">
-                                <div>
-                                    <div className="flex items-center gap-3">
-                                        <span className="font-bold text-lg text-gray-900">Order #{order.id.slice(-6)}</span>
-                                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wide ${
-                                            order.status === 'Delivered' ? 'bg-green-100 text-green-700' :
-                                            order.status === 'Cancelled' ? 'bg-red-100 text-red-700' :
-                                            'bg-blue-50 text-blue-700'
-                                        }`}>
-                                            {order.status}
-                                        </span>
-                                    </div>
-                                    <div className="text-xs text-gray-500 mt-1">{new Date(order.date).toLocaleString()}</div>
-                                </div>
-                                <div className="flex gap-2">
-                                    {order.status === 'Pending' && (
-                                        <button onClick={() => onCancel(order.id)} className="text-red-500 text-sm font-bold hover:bg-red-50 px-3 py-1.5 rounded transition">
-                                            Cancel
-                                        </button>
-                                    )}
-                                    <button onClick={() => navigate(`/order/${order.id}`)} className="text-blue-600 text-sm font-bold hover:bg-blue-50 px-3 py-1.5 rounded transition border border-blue-100">
-                                        View Details
-                                    </button>
-                                </div>
-                            </div>
-                            
-                            <div className="space-y-3 mb-4 cursor-pointer" onClick={() => navigate(`/order/${order.id}`)}>
-                                {order.items.slice(0, 3).map(item => (
-                                    <div key={item.id} className="flex items-center justify-between text-sm">
-                                        <div className="flex items-center gap-3">
-                                            <div className="w-8 h-8 rounded bg-gray-100 flex-shrink-0 overflow-hidden">
-                                                <img src={item.images[0]} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                                            </div>
-                                            <span className="text-gray-700 font-medium">{item.name} <span className="text-gray-400 font-normal">x{item.quantity}</span></span>
-                                        </div>
-                                        <span className="font-bold text-gray-900">₹{item.price * item.quantity}</span>
-                                    </div>
-                                ))}
-                                {order.items.length > 3 && (
-                                    <div className="text-xs text-gray-400 text-center pt-1">
-                                        + {order.items.length - 3} more items
-                                    </div>
-                                )}
-                            </div>
-                            
-                            <div className="flex flex-col md:flex-row justify-between items-start md:items-center pt-2 border-t border-gray-50 gap-4">
-                                <div>
-                                     {order.expectedDeliveryDate && order.status !== 'Delivered' && order.status !== 'Cancelled' && (
-                                        <div className="flex items-center gap-2 text-sm text-blue-800 bg-blue-50 px-3 py-1.5 rounded-lg">
-                                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4"><path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h5.25a.75.75 0 00.75-.75v-5.25z" /><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM2.25 10A7.75 7.75 0 1110 2.25 7.75 7.75 0 012.25 10z" clipRule="evenodd" /></svg>
-                                            <span className="font-semibold">Expected: {new Date(order.expectedDeliveryDate).toDateString()}</span>
-                                        </div>
-                                     )}
-                                </div>
-                                <div className="text-xl font-extrabold text-slate-900">Total: ₹{order.totalAmount}</div>
-                            </div>
-                        </div>
-                    ))
-                )}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6 md:mb-8">
+                <h1 className="text-2xl md:text-3xl font-bold text-gray-900">Orders &amp; Projects</h1>
+                <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/80 w-fit">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('orders')}
+                      className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors ${
+                        activeTab === 'orders'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Product Orders ({sortedOrders.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('projects')}
+                      className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors ${
+                        activeTab === 'projects'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Custom Projects ({sortedProjects.length})
+                    </button>
+                </div>
             </div>
+
+            {activeTab === 'orders' ? (
+              <div className="space-y-6">
+                  {sortedOrders.length === 0 ? (
+                      <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-gray-200">
+                          <p className="text-gray-500 mb-4">You haven&apos;t placed any orders yet.</p>
+                          <Link to="/" className="text-blue-600 font-bold hover:underline">Start Shopping</Link>
+                      </div>
+                  ) : (
+                      sortedOrders.map(order => (
+                          <div key={order.id} className="bg-white border border-gray-100 rounded-2xl p-5 sm:p-6 shadow-sm hover:shadow-md transition">
+                              <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 pb-4 border-b border-gray-50 gap-4">
+                                  <div>
+                                      <div className="flex flex-wrap items-center gap-2.5">
+                                          <span className="font-bold text-lg text-gray-900">Order #{order.id.slice(-6)}</span>
+                                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wide ${
+                                              order.status === 'Delivered' ? 'bg-green-100 text-green-700' :
+                                              order.status === 'Cancelled' ? 'bg-red-100 text-red-700' :
+                                              'bg-blue-50 text-blue-700'
+                                          }`}>
+                                              {order.status}
+                                          </span>
+                                      </div>
+                                      <div className="text-xs text-gray-500 mt-1">{new Date(order.date).toLocaleString()}</div>
+                                  </div>
+                                  <div className="flex gap-2">
+                                      {order.status === 'Pending' && (
+                                          <button
+                                            type="button"
+                                            onClick={() => openCancelOrder(order)}
+                                            className="text-red-600 text-sm font-bold hover:bg-red-50 border border-red-200 px-3.5 py-1.5 rounded-lg transition"
+                                          >
+                                              Cancel
+                                          </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => navigate(`/order/${order.id}`)}
+                                        className="text-blue-600 text-sm font-bold hover:bg-blue-50 px-3.5 py-1.5 rounded-lg transition border border-blue-100"
+                                      >
+                                          View Details
+                                      </button>
+                                  </div>
+                              </div>
+
+                              {order.status === 'Cancelled' && order.cancellationReason && (
+                                <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-100 text-xs sm:text-sm text-red-800">
+                                  <span className="font-bold">
+                                    Cancelled{order.cancelledBy === 'admin' ? ' by store' : ''}:
+                                  </span>{' '}
+                                  {order.cancellationReason}
+                                </div>
+                              )}
+                              
+                              <div className="space-y-3 mb-4">
+                                  {order.items.slice(0, 3).map(item => (
+                                      <div key={item.id} className="flex items-center justify-between gap-3 text-sm">
+                                          <div
+                                            className="flex items-center gap-3 min-w-0 cursor-pointer"
+                                            onClick={() => navigate(`/order/${order.id}`)}
+                                          >
+                                              <div className="w-8 h-8 rounded bg-gray-100 flex-shrink-0 overflow-hidden">
+                                                  <img src={item.images[0]} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                                              </div>
+                                              <span className="text-gray-700 font-medium truncate">{item.name} <span className="text-gray-400 font-normal">x{item.quantity}</span></span>
+                                          </div>
+                                          <div className="flex items-center gap-2.5 shrink-0">
+                                              {order.status !== 'Cancelled' && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => navigate(`/product/${item.id}?review=1`)}
+                                                  className="text-[11px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-md transition"
+                                                >
+                                                  Review
+                                                </button>
+                                              )}
+                                              <span className="font-bold text-gray-900">₹{item.price * item.quantity}</span>
+                                          </div>
+                                      </div>
+                                  ))}
+                                  {order.items.length > 3 && (
+                                      <div className="text-xs text-gray-400 text-center pt-1">
+                                          + {order.items.length - 3} more items
+                                      </div>
+                                  )}
+                              </div>
+                              
+                              <div className="flex flex-col md:flex-row justify-between items-start md:items-center pt-2 border-t border-gray-50 gap-4">
+                                  <div>
+                                       {order.expectedDeliveryDate && order.status !== 'Delivered' && order.status !== 'Cancelled' && (
+                                          <div className="flex items-center gap-2 text-sm text-blue-800 bg-blue-50 px-3 py-1.5 rounded-lg">
+                                              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4"><path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h5.25a.75.75 0 00.75-.75v-5.25z" /><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM2.25 10A7.75 7.75 0 1110 2.25 7.75 7.75 0 012.25 10z" clipRule="evenodd" /></svg>
+                                              <span className="font-semibold">Expected: {new Date(order.expectedDeliveryDate).toDateString()}</span>
+                                          </div>
+                                       )}
+                                  </div>
+                                  <div className="text-xl font-extrabold text-slate-900">Total: ₹{order.totalAmount}</div>
+                              </div>
+                          </div>
+                      ))
+                  )}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                  {sortedProjects.length === 0 ? (
+                      <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-gray-200 px-4">
+                          <p className="text-gray-500 mb-4">You haven&apos;t submitted any custom college project requests yet.</p>
+                          {onOpenProjectInquiry ? (
+                            <button
+                              type="button"
+                              onClick={onOpenProjectInquiry}
+                              className="inline-flex items-center justify-center px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold transition"
+                            >
+                              Share a Project Idea
+                            </button>
+                          ) : (
+                            <Link to="/" className="text-blue-600 font-bold hover:underline">Go to Store</Link>
+                          )}
+                      </div>
+                  ) : (
+                      sortedProjects.map((proj) => (
+                          <div key={proj.id} className="bg-white border border-gray-100 rounded-2xl p-5 sm:p-6 shadow-sm space-y-3">
+                              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                                  <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-2 mb-1">
+                                          <h3 className="text-lg font-bold text-slate-900">{proj.title}</h3>
+                                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wide ${
+                                            proj.status === 'Completed' ? 'bg-green-100 text-green-700' :
+                                            proj.status === 'Cancelled' ? 'bg-red-100 text-red-700' :
+                                            proj.status === 'Archived' ? 'bg-slate-100 text-slate-600' :
+                                            'bg-blue-50 text-blue-700'
+                                          }`}>
+                                            {proj.status}
+                                          </span>
+                                      </div>
+                                      <div className="text-xs text-slate-500 flex flex-wrap gap-x-2 gap-y-1">
+                                          <span className="font-mono">{proj.id}</span>
+                                          <span>·</span>
+                                          <span>{new Date(proj.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                                          {proj.timeline && (
+                                            <>
+                                              <span>·</span>
+                                              <span>{proj.timeline}</span>
+                                            </>
+                                          )}
+                                      </div>
+                                  </div>
+                                  {canCancelProject(proj.status) && onCancelProject && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openCancelProject(proj)}
+                                      className="text-red-600 text-sm font-bold hover:bg-red-50 border border-red-200 px-3.5 py-1.5 rounded-lg transition shrink-0 self-start"
+                                    >
+                                      Cancel Project
+                                    </button>
+                                  )}
+                              </div>
+
+                              <p className="text-sm text-slate-600 whitespace-pre-wrap leading-relaxed bg-slate-50 border border-slate-200/80 rounded-xl p-3.5">
+                                {proj.description}
+                              </p>
+
+                              {proj.status === 'Cancelled' && proj.cancellationReason && (
+                                <div className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-100 text-xs sm:text-sm text-red-800">
+                                  <span className="font-bold">
+                                    Cancelled{proj.cancelledBy === 'admin' ? ' by store' : ''}:
+                                  </span>{' '}
+                                  {proj.cancellationReason}
+                                  {proj.cancelledAt && !Number.isNaN(new Date(proj.cancelledAt).getTime()) && (
+                                    <span className="block text-[11px] text-red-600/80 mt-0.5">
+                                      {new Date(proj.cancelledAt).toLocaleString('en-IN')}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                          </div>
+                      ))
+                  )}
+              </div>
+            )}
+
+            <CancelReasonModal
+              isOpen={Boolean(cancelTarget)}
+              title={`Cancel ${cancelTarget?.label || 'Item'}`}
+              subtitle={
+                cancelTarget?.type === 'project'
+                  ? 'Tell us why you want to cancel this project request. It will immediately appear as cancelled on the admin page.'
+                  : 'Tell us why you want to cancel this order. It will immediately appear as cancelled on the admin page.'
+              }
+              reasons={
+                cancelTarget?.type === 'project'
+                  ? USER_PROJECT_CANCEL_REASONS
+                  : USER_ORDER_CANCEL_REASONS
+              }
+              keepLabel={cancelTarget?.type === 'project' ? 'Keep Project' : 'Keep Order'}
+              confirmLabel="Confirm Cancellation"
+              onClose={() => setCancelTarget(null)}
+              onConfirm={handleConfirmCancel}
+            />
         </div>
     );
 };
@@ -1836,16 +2421,43 @@ export const ProfilePage: React.FC<{ user: User, onUpdate: (u: User) => void }> 
     });
 
     const [saving, setSaving] = useState(false);
+    const [saveError, setSaveError] = useState<string | null>(null);
+
+    useEffect(() => {
+        setFormData({
+            fullName: user.address?.fullName || user.name,
+            hostelBlock: user.address?.hostelBlock || user.hostelBlock || '',
+            roomNumber: user.address?.roomNumber || '',
+            phone: user.address?.phone || user.phone || ''
+        });
+    }, [user]);
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
+        setSaveError(null);
+        const phoneCheck = validateIndianMobile(formData.phone);
+        if (!phoneCheck.valid) {
+            setSaveError(phoneCheck.error || 'Please enter a valid 10-digit Indian mobile number.');
+            return;
+        }
         setSaving(true);
         try {
-            const updatedUser = await dataService.saveUserAddress(user, formData);
+            const normalizedForm: Address = {
+                fullName: formData.fullName.trim(),
+                hostelBlock: formData.hostelBlock.trim(),
+                roomNumber: formData.roomNumber.trim(),
+                phone: phoneCheck.normalized,
+            };
+            const updatedUser = await dataService.saveUserAddress(user, normalizedForm);
             onUpdate(updatedUser);
             setIsEditing(false);
         } catch (err) {
             console.error(err);
+            setSaveError(
+              err instanceof Error && err.message && !err.message.trim().startsWith('{')
+                ? err.message
+                : 'Failed to save delivery details. Please try again.'
+            );
         } finally {
             setSaving(false);
         }
@@ -1898,9 +2510,14 @@ export const ProfilePage: React.FC<{ user: User, onUpdate: (u: User) => void }> 
                                     </div>
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Phone Number</label>
-                                    <input required className="input-primary w-full" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} />
+                                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Indian Mobile Number</label>
+                                    <input required type="tel" inputMode="tel" maxLength={18} placeholder="+91 98765 43210" className="input-primary w-full" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} />
                                 </div>
+                                {saveError && (
+                                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                                    {saveError}
+                                  </div>
+                                )}
                                 <button type="submit" disabled={saving} className="w-full bg-slate-900 text-white font-bold py-3 rounded-xl hover:bg-slate-800 transition shadow-lg mt-2 disabled:opacity-50">
                                     {saving ? 'Saving...' : 'Save Changes'}
                                 </button>
