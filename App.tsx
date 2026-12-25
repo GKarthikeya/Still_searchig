@@ -2,14 +2,15 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { HashRouter as Router, Routes, Route, Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { onAuthStateChanged } from 'firebase/auth';
-import { HomePage, ProductDetailPage, IdeasPage, CheckoutPage, LoginPage, RegisterPage, OrderHistoryPage, ProfilePage, OrderSuccessPage, OrderDetailPage, WishlistPage } from './components/StorePages';
+import { HomePage, ProductDetailPage, IdeasPage, CheckoutPage, OrderPaymentPage, LoginPage, RegisterPage, OrderHistoryPage, ProfilePage, OrderSuccessPage, OrderDetailPage, WishlistPage } from './components/StorePages';
 import { AdminDashboard } from './components/AdminPages';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BrandWordmark } from './components/BrandWordmark';
 import { ProjectInquiryWidget } from './components/ProjectInquiryWidget';
+import { ButtonThemesProvider } from './components/ButtonThemesContext';
 import { dataService } from './services/dataService';
 import { auth } from './firebase';
-import { Product, CartItem, User, Order, CustomProjectRequest, Address, ProductRatingSummary, OWNER_CONTACT_EMAIL } from './types';
+import { Product, CartItem, User, Order, PaymentStatus, CustomProjectRequest, Address, ProductRatingSummary, OWNER_CONTACT_EMAIL } from './types';
 
 // --- Notification Toast Component ---
 
@@ -791,45 +792,71 @@ const AppContent: React.FC = () => {
     await Promise.all([loadProducts(), loadOrders(user), loadCustomProjects(user)]);
   }, [loadProducts, loadOrders, loadCustomProjects, user]);
 
-  const handlePlaceOrder = async (details: { address: string; phone: string; payment: string; fullAddress: Address }) => {
-    if (!user) return;
+  const handleCompleteCheckout = async (opts: {
+    paymentMethod: 'ONLINE' | 'COD';
+    paymentStatus: PaymentStatus;
+    utrNumber?: string;
+  }): Promise<Order | null> => {
+    if (!user || !user.address) {
+      notify('Please save your delivery address first.', 'error');
+      navigate('/checkout');
+      return null;
+    }
     if (user.emailVerified === false) {
       notify('Please verify your email address before placing an order.', 'error');
-      return;
+      return null;
     }
-    try {
-      const subtotal = cart.reduce((acc, item) => acc + item.price * item.quantity, 0);
-      const fees = cart.reduce((acc, item) => {
-        if (details.payment === 'COD') return acc + (item.codFee || 0) * item.quantity;
-        if (details.payment === 'ONLINE') return acc + (item.onlineFee || 0) * item.quantity;
-        return acc;
-      }, 0);
-      const total = subtotal + fees;
+    if (cart.length === 0) {
+      navigate('/');
+      return null;
+    }
+    const subtotal = cart.reduce((acc, item) => acc + item.price * item.quantity, 0);
+    const fees = cart.reduce((acc, item) => {
+      if (opts.paymentMethod === 'COD') return acc + (item.codFee || 0) * item.quantity;
+      return acc + (item.onlineFee || 0) * item.quantity;
+    }, 0);
+    const total = subtotal + fees;
 
-      const created = await dataService.placeOrder({
-        userId: user.id,
-        userName: user.name,
-        items: cart.map((item) => ({
-          id: item.id,
-          name: item.name,
-          price: item.price,
-          quantity: item.quantity,
-          images: item.images,
-        })),
-        totalAmount: total,
-        paymentMethod: details.payment === 'ONLINE' ? 'ONLINE' : 'COD',
-        date: new Date().toISOString(),
-        deliveryAddress: details.fullAddress,
-        contactNumber: details.phone,
-      });
+    const created = await dataService.placeOrder({
+      userId: user.id,
+      userName: user.name,
+      items: cart.map((item) => ({
+        id: item.id,
+        name: item.name,
+        price: item.price,
+        quantity: item.quantity,
+        images: item.images,
+      })),
+      totalAmount: total,
+      paymentMethod: opts.paymentMethod,
+      paymentStatus: opts.paymentStatus,
+      utrNumber: opts.utrNumber,
+      paymentSubmittedAt:
+        opts.paymentMethod === 'ONLINE' && opts.paymentStatus === 'PENDING_VERIFICATION'
+          ? new Date().toISOString()
+          : undefined,
+      date: new Date().toISOString(),
+      deliveryAddress: user.address,
+      contactNumber: user.address.phone,
+    });
 
-      setCart([]);
+    await loadOrders(user);
+    if (opts.paymentMethod === 'ONLINE' && opts.paymentStatus === 'PENDING_VERIFICATION') {
+      notify('Order placed! Payment submitted and pending admin verification.', 'success');
+    } else if (opts.paymentMethod === 'ONLINE') {
+      notify('Order saved! Complete your UPI payment anytime from My Orders.', 'success');
+    } else {
       notify('Order placed successfully!', 'success');
-      navigate(`/order-confirmation/${created.id}`);
-    } catch (err) {
-      console.error(err);
-      notify('Failed to place order. Please try again.', 'error');
     }
+    navigate(`/order-confirmation/${created.id}`);
+    setCart([]);
+    return created;
+  };
+
+  const handleSubmitOrderPayment = async (orderId: string, utrNumber?: string) => {
+    await dataService.submitOrderPayment(orderId, utrNumber);
+    await loadOrders(user);
+    notify('Payment submitted! Pending verification from admin.', 'success');
   };
 
   const handleCancelOrder = async (orderId: string, reason: string) => {
@@ -984,10 +1011,33 @@ const AppContent: React.FC = () => {
           } />
           <Route path="/cart" element={<CartPage cart={cart} updateQty={updateCartQty} />} />
           <Route path="/checkout" element={
-              user ? <CheckoutPage cart={cart} user={user} onPlaceOrder={handlePlaceOrder} onUpdateUser={handleUpdateProfile} /> : <Navigate to="/login" />
+              user ? <CheckoutPage cart={cart} user={user} onUpdateUser={handleUpdateProfile} onNotify={notify} /> : <Navigate to="/login" />
+          } />
+          <Route path="/payment" element={
+              user ? (
+                <OrderPaymentPage
+                  cart={cart}
+                  user={user}
+                  orders={user.role === 'admin' ? orders : orders.filter(o => o.userId === user.id)}
+                  emailVerified={user.emailVerified !== false}
+                  onCompleteCheckout={handleCompleteCheckout}
+                  onSubmitPayment={handleSubmitOrderPayment}
+                  onNotify={notify}
+                />
+              ) : <Navigate to="/login" />
+          } />
+          <Route path="/payment/:id" element={
+              user ? (
+                <OrderPaymentPage
+                  orders={user.role === 'admin' ? orders : orders.filter(o => o.userId === user.id)}
+                  emailVerified={user.emailVerified !== false}
+                  onSubmitPayment={handleSubmitOrderPayment}
+                  onNotify={notify}
+                />
+              ) : <Navigate to="/login" />
           } />
           <Route path="/order-confirmation/:id" element={
-              user ? <OrderSuccessPage orders={orders} /> : <Navigate to="/login" />
+              user ? <OrderSuccessPage orders={user.role === 'admin' ? orders : orders.filter(o => o.userId === user.id)} /> : <Navigate to="/login" />
           } />
           <Route path="/orders" element={
               user ? (
@@ -1080,6 +1130,7 @@ const AppContent: React.FC = () => {
           onClose={() => setIsInquiryOpen(false)}
           user={user}
           contactEmail={contactEmail}
+          showLauncher={location.pathname === '/' || location.pathname === '/ideas'}
           onNotify={notify}
         />
       )}
@@ -1090,9 +1141,11 @@ const AppContent: React.FC = () => {
 const App: React.FC = () => {
   return (
     <ErrorBoundary>
-      <Router>
-        <AppContent />
-      </Router>
+      <ButtonThemesProvider>
+        <Router>
+          <AppContent />
+        </Router>
+      </ButtonThemesProvider>
     </ErrorBoundary>
   );
 };

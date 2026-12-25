@@ -112,7 +112,7 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['id', 'userId', 'userName', 'items', 'totalAmount', 'paymentMethod', 'status', 'date', 'deliveryAddress', 'contactNumber', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'userName', 'items', 'totalAmount', 'paymentMethod', 'status', 'date', 'deliveryAddress', 'contactNumber', 'expectedDeliveryDate', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'userName', 'items', 'totalAmount', 'paymentMethod', 'paymentStatus', 'utrNumber', 'paymentSubmittedAt', 'paymentVerifiedAt', 'status', 'date', 'deliveryAddress', 'contactNumber', 'expectedDeliveryDate', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.userId)
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
@@ -120,6 +120,10 @@ service cloud.firestore {
         && isValidOrderItem(data.items[0])
         && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 10000000
         && data.paymentMethod in ['COD', 'ONLINE']
+        && (!('paymentStatus' in data) || data.paymentStatus in ['AWAITING_PAYMENT', 'PENDING_VERIFICATION', 'VERIFIED', 'REJECTED', 'COD_PENDING'])
+        && (!('utrNumber' in data) || (data.utrNumber is string && data.utrNumber.size() <= 64))
+        && (!('paymentSubmittedAt' in data) || (data.paymentSubmittedAt is string && data.paymentSubmittedAt.size() <= 40))
+        && (!('paymentVerifiedAt' in data) || (data.paymentVerifiedAt is string && data.paymentVerifiedAt.size() <= 40))
         && data.status in ['Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled']
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 40
         && isValidAddress(data.deliveryAddress)
@@ -211,6 +215,21 @@ service cloud.firestore {
         )
         && data.order is int && data.order >= 0 && data.order <= 3
         && data.createdAt is timestamp;
+    }
+
+    function isValidButtonTheme(data) {
+      return data.keys().hasAll(['id', 'label', 'preset', 'enabled', 'animationEnabled', 'orbitDirection', 'orbitSpeedSec', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'label', 'buttonText', 'preset', 'enabled', 'animationEnabled', 'orbitDirection', 'orbitSpeedSec', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && (!('buttonText' in data) || (data.buttonText is string && data.buttonText.size() <= 40))
+        && data.preset in ['none', 'frost_santa', 'diwali_diya', 'new_year', 'circuit_frost', 'spring_sakura']
+        && data.enabled is bool
+        && data.animationEnabled is bool
+        && data.orbitDirection in ['ccw', 'cw']
+        && data.orbitSpeedSec is number && data.orbitSpeedSec >= 4 && data.orbitSpeedSec <= 24
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // --- Collection Rules ---
@@ -310,6 +329,11 @@ service cloud.firestore {
         && incoming().id == orderId
         && incoming().userId == request.auth.uid
         && incoming().status == 'Pending'
+        && (
+          !('paymentStatus' in incoming())
+          || (incoming().paymentMethod == 'ONLINE' && incoming().paymentStatus in ['AWAITING_PAYMENT', 'PENDING_VERIFICATION'])
+          || (incoming().paymentMethod == 'COD' && incoming().paymentStatus == 'COD_PENDING')
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -323,9 +347,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            // Tier 1: Admin override & fulfillment management
+            // Tier 1: Admin override, fulfillment & payment verification management
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expectedDeliveryDate', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'utrNumber', 'paymentSubmittedAt', 'paymentVerifiedAt', 'expectedDeliveryDate', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
           ) || (
             // Tier 2: Order owner can only cancel while Pending with a required reason (terminal states locked)
             existing().userId == request.auth.uid
@@ -342,6 +366,14 @@ service cloud.firestore {
             && incoming().cancelledAt.size() >= 1
             && incoming().cancelledAt.size() <= 40
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancellationReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
+          ) || (
+            // Tier 3: Order owner can submit "Payment Done" (PENDING_VERIFICATION only, never self-VERIFIED)
+            existing().userId == request.auth.uid
+            && existing().paymentMethod == 'ONLINE'
+            && existing().status != 'Cancelled'
+            && (!('paymentStatus' in existing()) || existing().paymentStatus in ['AWAITING_PAYMENT', 'REJECTED'])
+            && incoming().paymentStatus == 'PENDING_VERIFICATION'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'utrNumber', 'paymentSubmittedAt', 'updatedAt'])
           )
         );
 
@@ -501,6 +533,31 @@ service cloud.firestore {
           && isValidId(photoId)
           && (existing().userId == request.auth.uid || isAdmin());
       }
+    }
+
+    // Seasonal Button Themes (Public Read, Zero PII, Admin-Only Write)
+    match /buttonThemes/{buttonId} {
+      allow get: if isValidId(buttonId);
+      allow list: if true;
+
+      allow create: if isVerified()
+        && isValidId(buttonId)
+        && isValidButtonTheme(incoming())
+        && incoming().id == buttonId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerified()
+        && isValidId(buttonId)
+        && isValidButtonTheme(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'buttonText', 'preset', 'enabled', 'animationEnabled', 'orbitDirection', 'orbitSpeedSec', 'updatedAt'])
+        && isAdmin();
+
+      allow delete: if isValidId(buttonId) && isAdmin();
     }
   }
 }

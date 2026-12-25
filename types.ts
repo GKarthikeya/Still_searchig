@@ -57,6 +57,12 @@ export interface AdminRecord {
 }
 
 export type OrderStatus = 'Pending' | 'Processing' | 'Shipped' | 'Delivered' | 'Cancelled';
+export type PaymentStatus =
+  | 'AWAITING_PAYMENT'
+  | 'PENDING_VERIFICATION'
+  | 'VERIFIED'
+  | 'REJECTED'
+  | 'COD_PENDING';
 export type CancelledBy = 'user' | 'admin';
 
 export interface Order {
@@ -66,6 +72,10 @@ export interface Order {
   items: OrderItem[];
   totalAmount: number;
   paymentMethod: 'COD' | 'ONLINE';
+  paymentStatus?: PaymentStatus;
+  utrNumber?: string;
+  paymentSubmittedAt?: string;
+  paymentVerifiedAt?: string;
   status: OrderStatus;
   date: string;
   deliveryAddress: Address;
@@ -110,6 +120,27 @@ export interface Ad {
   type: 'image' | 'video' | 'gradient';
   source: string; // URL or tailwind gradient classes
   icon: string;
+}
+
+export type SeasonalPreset =
+  | 'none'
+  | 'frost_santa'
+  | 'diwali_diya'
+  | 'new_year'
+  | 'circuit_frost'
+  | 'spring_sakura';
+
+export type OrbitDirection = 'ccw' | 'cw';
+
+export interface ButtonTheme {
+  id: string;
+  label: string;
+  buttonText?: string;
+  preset: SeasonalPreset;
+  enabled: boolean;
+  animationEnabled: boolean;
+  orbitDirection: OrbitDirection;
+  orbitSpeedSec: number;
 }
 
 export interface ReviewPhoto {

@@ -190,6 +190,26 @@
           "enum": ["COD", "ONLINE"],
           "description": "Selected payment method."
         },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["AWAITING_PAYMENT", "PENDING_VERIFICATION", "VERIFIED", "REJECTED", "COD_PENDING"],
+          "description": "Payment verification status for online UPI orders or COD."
+        },
+        "utrNumber": {
+          "type": "string",
+          "description": "Optional UPI transaction / UTR reference submitted by customer.",
+          "maxLength": 64
+        },
+        "paymentSubmittedAt": {
+          "type": "string",
+          "description": "ISO timestamp when customer clicked Payment Done.",
+          "maxLength": 40
+        },
+        "paymentVerifiedAt": {
+          "type": "string",
+          "description": "ISO timestamp when admin verified or rejected payment.",
+          "maxLength": 40
+        },
         "status": {
           "type": "string",
           "enum": ["Pending", "Processing", "Shipped", "Delivered", "Cancelled"],
@@ -556,6 +576,63 @@
         }
       },
       "required": ["id", "reviewId", "productId", "userId", "dataUrl", "order", "createdAt"]
+    },
+    "ButtonTheme": {
+      "title": "Seasonal Button Theme",
+      "description": "Publicly readable seasonal visual style and orbiting animation config for storefront buttons, managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Button slot ID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-readable button slot name shown in Admin.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "buttonText": {
+          "type": "string",
+          "description": "Optional button label override shown on storefront.",
+          "maxLength": 40
+        },
+        "preset": {
+          "type": "string",
+          "enum": ["none", "frost_santa", "diwali_diya", "new_year", "circuit_frost", "spring_sakura"],
+          "description": "Seasonal theme preset."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the seasonal style is active for this button."
+        },
+        "animationEnabled": {
+          "type": "boolean",
+          "description": "Whether the mini orbiting animation is active."
+        },
+        "orbitDirection": {
+          "type": "string",
+          "enum": ["ccw", "cw"],
+          "description": "Orbit direction around the button border (ccw = anti-clockwise)."
+        },
+        "orbitSpeedSec": {
+          "type": "number",
+          "description": "Orbit duration in seconds (4 to 24)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["id", "label", "preset", "enabled", "animationEnabled", "orbitDirection", "orbitSpeedSec", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -594,6 +671,10 @@
     "/reviews/{reviewId}/photos/{photoId}": {
       "schema": { "$ref": "#/entities/ReviewPhoto" },
       "description": "Compressed customer photos attached to verified product reviews (max 4 per review)."
+    },
+    "/buttonThemes/{buttonId}": {
+      "schema": { "$ref": "#/entities/ButtonTheme" },
+      "description": "Publicly readable seasonal button theme and animation presets managed exclusively by admins."
     }
   }
 }

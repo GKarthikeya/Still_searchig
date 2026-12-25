@@ -35,6 +35,7 @@ import {
   User,
   AdminRecord,
   OrderStatus,
+  PaymentStatus,
   CancelledBy,
   SiteSettings,
   CustomProjectRequest,
@@ -43,6 +44,9 @@ import {
   Review,
   ReviewPhoto,
   ProductRatingSummary,
+  ButtonTheme,
+  SeasonalPreset,
+  OrbitDirection,
   ADMIN_PHONE_NUMBER,
   OWNER_CONTACT_EMAIL,
   OWNER_ADMIN_EMAILS,
@@ -152,8 +156,26 @@ function mapCustomProjectDoc(id: string, data: Record<string, unknown>): CustomP
   };
 }
 
+const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
+  'AWAITING_PAYMENT',
+  'PENDING_VERIFICATION',
+  'VERIFIED',
+  'REJECTED',
+  'COD_PENDING',
+];
+
 function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
   const rawStatus = data.status as OrderStatus;
+  const paymentMethod = data.paymentMethod === 'ONLINE' ? 'ONLINE' : 'COD';
+  const rawPaymentStatus = data.paymentStatus as PaymentStatus;
+  const status = VALID_ORDER_STATUSES.includes(rawStatus) ? rawStatus : 'Pending';
+  const paymentStatus: PaymentStatus = VALID_PAYMENT_STATUSES.includes(rawPaymentStatus)
+    ? rawPaymentStatus
+    : paymentMethod === 'COD'
+      ? 'COD_PENDING'
+      : status === 'Delivered'
+        ? 'VERIFIED'
+        : 'PENDING_VERIFICATION';
   return {
     id,
     userId: clampStr(data.userId, 128),
@@ -165,8 +187,14 @@ function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
         }))
       : [],
     totalAmount: clampNum(data.totalAmount, 0, 10000000),
-    paymentMethod: data.paymentMethod === 'ONLINE' ? 'ONLINE' : 'COD',
-    status: VALID_ORDER_STATUSES.includes(rawStatus) ? rawStatus : 'Pending',
+    paymentMethod,
+    paymentStatus,
+    utrNumber: typeof data.utrNumber === 'string' ? clampStr(data.utrNumber, 64) : undefined,
+    paymentSubmittedAt:
+      typeof data.paymentSubmittedAt === 'string' ? clampStr(data.paymentSubmittedAt, 40) : undefined,
+    paymentVerifiedAt:
+      typeof data.paymentVerifiedAt === 'string' ? clampStr(data.paymentVerifiedAt, 40) : undefined,
+    status,
     date: clampStr(data.date, 40),
     deliveryAddress: data.deliveryAddress as Address,
     contactNumber: clampStr(data.contactNumber, 30),
@@ -533,7 +561,7 @@ const EXPANDED_CATALOG_PRODUCTS: Product[] = [
   },
 ];
 
-const STARTER_ADS: Ad[] = [
+export const STARTER_ADS: Ad[] = [
   {
     id: 'ad-delivery',
     title: 'Fastest Campus Delivery',
@@ -1269,19 +1297,34 @@ export const dataService = {
     }));
 
     const cleanAddress = sanitizeAddress(order.deliveryAddress);
-    const payload = {
+    const paymentMethod = order.paymentMethod === 'ONLINE' ? 'ONLINE' : 'COD';
+    const paymentStatus: PaymentStatus =
+      paymentMethod === 'COD'
+        ? 'COD_PENDING'
+        : order.paymentStatus === 'PENDING_VERIFICATION'
+        ? 'PENDING_VERIFICATION'
+        : 'AWAITING_PAYMENT';
+    const cleanUtr = clampStr(order.utrNumber, 64);
+    const payload: Order = {
       id,
       userId: clampStr(order.userId, 128),
       userName: clampStr(order.userName, 120, 'Customer'),
       items: cleanItems,
       totalAmount: clampNum(order.totalAmount, 0, 10000000),
-      paymentMethod: order.paymentMethod === 'ONLINE' ? 'ONLINE' : 'COD',
-      status: 'Pending' as OrderStatus,
+      paymentMethod,
+      paymentStatus,
+      status: 'Pending',
       date: clampStr(order.date || new Date().toISOString(), 40),
       deliveryAddress: cleanAddress,
       contactNumber: clampStr(order.contactNumber || cleanAddress.phone, 30),
       expectedDeliveryDate: expectedDate.toISOString(),
     };
+    if (paymentMethod === 'ONLINE' && paymentStatus === 'PENDING_VERIFICATION') {
+      payload.paymentSubmittedAt = clampStr(order.paymentSubmittedAt || new Date().toISOString(), 40);
+      if (cleanUtr) {
+        payload.utrNumber = cleanUtr;
+      }
+    }
 
     try {
       await setDoc(doc(db, 'orders', id), {
@@ -1289,9 +1332,43 @@ export const dataService = {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      return payload as Order;
+      return payload;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  },
+
+  submitOrderPayment: async (orderId: string, utrNumber?: string): Promise<void> => {
+    const path = `orders/${orderId}`;
+    const cleanUtr = clampStr(utrNumber, 64);
+    try {
+      const payload: Record<string, unknown> = {
+        paymentStatus: 'PENDING_VERIFICATION',
+        paymentSubmittedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanUtr) {
+        payload.utrNumber = cleanUtr;
+      }
+      await updateDoc(doc(db, 'orders', orderId), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  verifyOrderPayment: async (
+    orderId: string,
+    paymentStatus: 'VERIFIED' | 'REJECTED'
+  ): Promise<void> => {
+    const path = `orders/${orderId}`;
+    try {
+      await updateDoc(doc(db, 'orders', orderId), {
+        paymentStatus,
+        paymentVerifiedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
     }
   },
 
@@ -1693,6 +1770,28 @@ export const dataService = {
     }
   },
 
+  seedDefaultAds: async (existingIds: string[] = []): Promise<number> => {
+    const existing = new Set(existingIds);
+    const missing = STARTER_ADS.filter((ad) => !existing.has(ad.id));
+    if (missing.length === 0) return 0;
+
+    const path = 'ads';
+    try {
+      const batch = writeBatch(db);
+      for (const ad of missing) {
+        batch.set(doc(db, 'ads', ad.id), {
+          ...ad,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      return missing.length;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  },
+
   getMissingCatalogCount: (existingIds: string[]): number => {
     const existing = new Set(existingIds);
     return EXPANDED_CATALOG_PRODUCTS.filter((p) => !existing.has(p.id)).length;
@@ -1877,6 +1976,85 @@ export const dataService = {
       productsSkipped: remoteProducts.length - productsToCreate.length,
       adsSkipped: remoteAds.length - adsToCreate.length,
     };
+  },
+
+  // Seasonal Button Themes (Public Read, Admin Write)
+  getButtonThemes: async (): Promise<ButtonTheme[]> => {
+    const path = 'buttonThemes';
+    try {
+      const snap = await getDocs(query(collection(db, 'buttonThemes'), limit(50)));
+      const validPresets: SeasonalPreset[] = [
+        'none',
+        'frost_santa',
+        'diwali_diya',
+        'new_year',
+        'circuit_frost',
+        'spring_sakura',
+      ];
+      return snap.docs.map((d) => {
+        const data = d.data();
+        const preset: SeasonalPreset = validPresets.includes(data.preset) ? data.preset : 'none';
+        const orbitDirection: OrbitDirection = data.orbitDirection === 'cw' ? 'cw' : 'ccw';
+        const speed = Number(data.orbitSpeedSec);
+        return {
+          id: clampStr(data.id || d.id, 128),
+          label: clampStr(data.label, 80) || d.id,
+          buttonText: clampStr(data.buttonText, 40) || '',
+          preset,
+          enabled: Boolean(data.enabled),
+          animationEnabled: data.animationEnabled !== false,
+          orbitDirection,
+          orbitSpeedSec: Number.isFinite(speed) ? Math.min(24, Math.max(4, speed)) : 8,
+        };
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  },
+
+  saveButtonTheme: async (theme: ButtonTheme): Promise<void> => {
+    const safeId = clampStr(theme.id, 128).replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (!safeId) {
+      throw new Error('Button ID must contain letters, numbers, underscores, or hyphens.');
+    }
+    const path = `buttonThemes/${safeId}`;
+    try {
+      const ref = doc(db, 'buttonThemes', safeId);
+      const snap = await getDoc(ref);
+      const speed = Number(theme.orbitSpeedSec);
+      const clampedSpeed = Number.isFinite(speed) ? Math.min(24, Math.max(4, speed)) : 8;
+      const baseFields: Record<string, unknown> = {
+        label: clampStr(theme.label, 80) || safeId,
+        buttonText: clampStr(theme.buttonText, 40),
+        preset: theme.preset,
+        enabled: Boolean(theme.enabled),
+        animationEnabled: Boolean(theme.animationEnabled),
+        orbitDirection: theme.orbitDirection === 'cw' ? 'cw' : 'ccw',
+        orbitSpeedSec: clampedSpeed,
+        updatedAt: serverTimestamp(),
+      };
+      if (snap.exists()) {
+        await updateDoc(ref, baseFields);
+      } else {
+        await setDoc(ref, {
+          id: safeId,
+          ...baseFields,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  },
+
+  deleteButtonTheme: async (buttonId: string): Promise<void> => {
+    const safeId = clampStr(buttonId, 128);
+    const path = `buttonThemes/${safeId}`;
+    try {
+      await deleteDoc(doc(db, 'buttonThemes', safeId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
   },
 };
 

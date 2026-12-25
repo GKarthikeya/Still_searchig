@@ -3,6 +3,13 @@ import { Link } from 'react-router-dom';
 import { User, CustomProjectRequest, OWNER_CONTACT_EMAIL } from '../types';
 import { dataService } from '../services/dataService';
 import { validateIndianMobile } from '../utils/phoneValidation';
+import { useButtonThemes } from './ButtonThemesContext';
+import {
+  SeasonalButtonInner,
+  SeasonalButtonOrbit,
+  getPresetMeta,
+  isThemeActive,
+} from './SeasonalButtonDecor';
 
 interface ProjectInquiryWidgetProps {
   isOpen: boolean;
@@ -10,6 +17,7 @@ interface ProjectInquiryWidgetProps {
   onClose: () => void;
   user: User | null;
   contactEmail?: string;
+  showLauncher?: boolean;
   onNotify: (message: string, type: 'success' | 'error') => void;
 }
 
@@ -65,8 +73,13 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
   onClose,
   user,
   contactEmail,
+  showLauncher = true,
   onNotify,
 }) => {
+  const { themes } = useButtonThemes();
+  const customBtnTheme = themes.custom_project;
+  const themeActive = isThemeActive(customBtnTheme);
+  const presetMeta = getPresetMeta(customBtnTheme?.preset || 'none');
   const recipientEmail = (contactEmail || OWNER_CONTACT_EMAIL).trim() || OWNER_CONTACT_EMAIL;
 
   const [name, setName] = useState(user?.name || '');
@@ -183,32 +196,53 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
     ? buildMailtoHref(recipientEmail, submittedRequest)
     : buildMailtoHref(recipientEmail, draftPreview);
 
-  // Floating launcher button when collapsed
+  // Floating launcher button when collapsed (only shown on key pages)
   if (!isOpen) {
+    if (!showLauncher) return null;
+    const customLabel = customBtnTheme?.buttonText?.trim();
+    const mobileLabel = customLabel || (hasDraft ? 'Resume Draft' : 'Custom Project');
+    const desktopLabel = customLabel || (hasDraft ? 'Resume Project Draft' : 'Custom Project');
+    const basePillClass = themeActive
+      ? presetMeta.pillClass
+      : 'bg-blue-600 hover:bg-blue-700 border border-white/40 text-white shadow-lg hover:shadow-xl';
+
     return (
       <div className="fixed bottom-4 right-4 md:bottom-6 md:right-6 z-40 pb-[env(safe-area-inset-bottom)] pr-[env(safe-area-inset-right)] animate-fade-in">
-        <button
-          type="button"
-          onClick={onOpen}
-          aria-label="Share your custom project idea"
-          className="h-11 md:h-12 px-4 md:px-5 rounded-full bg-slate-900/85 hover:bg-slate-900 backdrop-blur-lg backdrop-saturate-150 border border-white/15 text-white text-sm font-semibold shadow-lg hover:shadow-xl transition-all duration-200 flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 active:scale-[0.96] hover:-translate-y-0.5"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-            strokeWidth={1.8}
-            stroke="currentColor"
-            className="w-4 h-4 shrink-0"
+        <div className="relative inline-flex items-center justify-center">
+          <button
+            type="button"
+            onClick={onOpen}
+            aria-label={hasDraft ? 'Resume custom project draft' : 'Request a custom project'}
+            title={desktopLabel}
+            className={`group relative overflow-hidden h-[56px] md:h-[60px] px-7 md:px-8 rounded-full ${basePillClass} text-[13px] md:text-sm font-bold tracking-normal transition-all duration-200 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 active:scale-[0.96] hover:-translate-y-0.5`}
           >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10"
-            />
-          </svg>
-          <span>{hasDraft ? 'Resume Project Draft' : 'Custom Project'}</span>
-        </button>
+            <SeasonalButtonInner theme={customBtnTheme} roundedClass="rounded-full" />
+
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+              strokeWidth={2.3}
+              stroke="currentColor"
+              className="relative z-20 w-4 h-4 shrink-0 text-current drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10"
+              />
+            </svg>
+            <span className="relative z-20 md:hidden leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+              {mobileLabel}
+            </span>
+            <span className="relative z-20 hidden md:inline leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+              {desktopLabel}
+            </span>
+          </button>
+
+          {/* Anti-clockwise orbiting seasonal mascot around the rounded pill perimeter */}
+          <SeasonalButtonOrbit theme={customBtnTheme} />
+        </div>
       </div>
     );
   }

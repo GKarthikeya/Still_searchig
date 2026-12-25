@@ -29,7 +29,14 @@ function sanitizeHtml(html: string): string {
 }
 
 function formatErrorSummary(error: unknown): string {
-  if (error instanceof Error) {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (/API_KEY_INVALID|PERMISSION_DENIED|\b403\b|invalid api key/i.test(message)) {
+    return 'The configured Gemini API key appears invalid or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets.';
+  }
+  if (/RESOURCE_EXHAUSTED|\b429\b|quota/i.test(message)) {
+    return 'The Gemini API quota has been reached. Please try again later or select a billing-enabled key in Settings > Secrets.';
+  }
+  if (error instanceof Error && error.message) {
     return error.message.slice(0, 200);
   }
   return 'Unknown Gemini API error';
@@ -47,7 +54,7 @@ async function startServer() {
     const ai = getGeminiClient();
     if (!ai) {
       return res.status(503).json({
-        error: 'The AI idea generator is currently unavailable. Please try again shortly.',
+        error: 'The AI idea generator is missing its API key. Please add GEMINI_API_KEY in Settings > Secrets and restart the server.',
       });
     }
 
@@ -108,7 +115,7 @@ async function startServer() {
     const ai = getGeminiClient();
     if (!ai) {
       return res.status(503).json({
-        error: 'The AI project guide generator is currently unavailable. Please try again shortly.',
+        error: 'The AI project guide generator is missing its API key. Please add GEMINI_API_KEY in Settings > Secrets and restart the server.',
       });
     }
 

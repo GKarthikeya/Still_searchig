@@ -4,6 +4,7 @@ import {
   Order,
   Category,
   OrderStatus,
+  PaymentStatus,
   SiteSettings,
   CustomProjectRequest,
   ProjectRequestStatus,
@@ -20,6 +21,10 @@ import {
   ADMIN_ORDER_CANCEL_REASONS,
   ADMIN_PROJECT_CANCEL_REASONS,
 } from './CancelReasonModal';
+import { SeasonalButtonsManager } from './SeasonalButtonsManager';
+import { PaymentStatusBadge, getEffectivePaymentStatus } from './StorePages';
+import { TwoStepConfirmButton } from './TwoStepConfirmButton';
+import { CopyButton, formatTimestamp } from './CopyButton';
 
 interface AdminProps {
   products: Product[];
@@ -29,7 +34,7 @@ interface AdminProps {
   onNotify: (message: string, type: 'success' | 'error') => void;
 }
 
-type AdminTab = 'orders' | 'requests' | 'inventory' | 'ads' | 'users' | 'admins' | 'settings' | 'preview';
+type AdminTab = 'orders' | 'requests' | 'inventory' | 'ads' | 'buttons' | 'users' | 'admins' | 'settings' | 'preview';
 
 export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, customProjects = [], onRefresh, onNotify }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('orders');
@@ -42,6 +47,18 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, customP
   const pendingCount = orders.filter((o) => o.status === 'Pending').length;
   const deliveredCount = orders.filter((o) => o.status === 'Delivered').length;
   const lowStockCount = products.filter((p) => p.stock <= 5).length;
+  const pendingVerificationCount = orders.filter(
+    (o) =>
+      o.status !== 'Cancelled' &&
+      o.paymentMethod === 'ONLINE' &&
+      getEffectivePaymentStatus(o) === 'PENDING_VERIFICATION'
+  ).length;
+  const awaitingPaymentCount = orders.filter(
+    (o) =>
+      o.status !== 'Cancelled' &&
+      o.paymentMethod === 'ONLINE' &&
+      getEffectivePaymentStatus(o) === 'AWAITING_PAYMENT'
+  ).length;
 
   const handleStatusChange = async (
     orderId: string,
@@ -56,6 +73,22 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, customP
       console.error(err);
       onNotify('Failed to update order status', 'error');
       throw err;
+    }
+  };
+
+  const handleVerifyPayment = async (orderId: string, status: Extract<PaymentStatus, 'VERIFIED' | 'REJECTED'>) => {
+    try {
+      await dataService.verifyOrderPayment(orderId, status);
+      await onRefresh();
+      onNotify(
+        status === 'VERIFIED'
+          ? 'Payment confirmed and verified!'
+          : 'Payment marked as not received. Customer can retry.',
+        'success'
+      );
+    } catch (err) {
+      console.error(err);
+      onNotify('Failed to update payment verification status', 'error');
     }
   };
 
@@ -120,6 +153,7 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, customP
     { id: 'requests', label: 'Project Requests', count: customProjects.length },
     { id: 'inventory', label: 'Inventory', count: products.length },
     { id: 'ads', label: 'Ads' },
+    { id: 'buttons', label: 'Seasonal Buttons' },
     { id: 'users', label: 'Users' },
     { id: 'admins', label: 'Admins' },
     { id: 'settings', label: 'Settings' },
@@ -188,6 +222,11 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, customP
             <div className="mt-2 text-2xl font-extrabold text-slate-900">{orders.length}</div>
             <div className="mt-1 text-xs text-slate-500">
               {pendingCount > 0 ? <span className="text-amber-600 font-medium">{pendingCount} pending</span> : '0 pending'}
+              {pendingVerificationCount + awaitingPaymentCount > 0 && (
+                <span className="text-blue-600 font-semibold">
+                  {' '}· {pendingVerificationCount + awaitingPaymentCount} pay pending
+                </span>
+              )}
               {cancelledOrdersCount > 0 && (
                 <span className="text-red-600 font-medium"> · {cancelledOrdersCount} cancelled</span>
               )}
@@ -246,6 +285,7 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, customP
           <OrdersTable
             orders={orders}
             onStatusChange={handleStatusChange}
+            onVerifyPayment={handleVerifyPayment}
             onDateChange={handleDateChange}
             onDeleteOrder={handleDeleteOrder}
             onRefresh={onRefresh}
@@ -260,6 +300,8 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, customP
           <InventoryManager products={products} onUpdate={onRefresh} onNotify={onNotify} />
         ) : activeTab === 'ads' ? (
           <AdsManager onNotify={onNotify} />
+        ) : activeTab === 'buttons' ? (
+          <SeasonalButtonsManager onNotify={onNotify} />
         ) : activeTab === 'users' ? (
           <UsersManager onNotify={onNotify} />
         ) : activeTab === 'admins' ? (
@@ -388,7 +430,6 @@ const ProjectRequestsManager: React.FC<{
 }> = ({ requests, onRefresh, onNotify }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [filterStatus, setFilterStatus] = useState<'All' | ProjectRequestStatus>('All');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<CustomProjectRequest | null>(null);
 
   const handleManualRefresh = async () => {
@@ -421,7 +462,6 @@ const ProjectRequestsManager: React.FC<{
   const handleDelete = async (id: string) => {
     try {
       await dataService.deleteCustomProject(id);
-      setConfirmDeleteId(null);
       onNotify('Project request deleted', 'success');
     } catch (err) {
       console.error(err);
@@ -429,15 +469,7 @@ const ProjectRequestsManager: React.FC<{
     }
   };
 
-  const formatDateSafe = (dateStr: string) => {
-    const parsed = new Date(dateStr);
-    if (Number.isNaN(parsed.getTime())) return dateStr || 'N/A';
-    return parsed.toLocaleDateString('en-IN', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
-  };
+  const formatDateSafe = (dateStr: string) => formatTimestamp(dateStr);
 
   const statusOptions: ProjectRequestStatus[] = ['New', 'Reviewed', 'Contacted', 'Completed', 'Archived', 'Cancelled'];
   const filtered = filterStatus === 'All' ? requests : requests.filter((r) => r.status === filterStatus);
@@ -507,7 +539,10 @@ const ProjectRequestsManager: React.FC<{
                 <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1">
-                      <span className="font-mono tabular-nums">{req.id}</span>
+                      <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                        <span>{req.id}</span>
+                        <CopyButton value={req.id} title="Copy Project ID" compact />
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span>{formatDateSafe(req.date)}</span>
                       {req.timeline && (
@@ -555,23 +590,16 @@ const ProjectRequestsManager: React.FC<{
                         <option key={st} value={st}>{st}</option>
                       ))}
                     </select>
-                    {confirmDeleteId === req.id ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(req.id)}
-                        className="h-9 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors"
-                      >
-                        Confirm Delete
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(req.id)}
-                        className="h-9 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold transition-colors"
-                      >
-                        Delete
-                      </button>
-                    )}
+                    <TwoStepConfirmButton
+                      label="Delete"
+                      confirmLabel="Sure?"
+                      cancelLabel="No"
+                      busyLabel="Deleting..."
+                      className="h-9 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold transition-colors"
+                      confirmClassName="h-9 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors"
+                      cancelClassName="h-9 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 text-xs font-semibold transition-colors"
+                      onConfirm={() => handleDelete(req.id)}
+                    />
                   </div>
                 </div>
 
@@ -600,9 +628,15 @@ const ProjectRequestsManager: React.FC<{
                   <div className="text-sm text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-semibold text-slate-900">{req.name}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{req.email}</span>
+                    <span className="inline-flex items-center gap-1">
+                      <span>{req.email}</span>
+                      <CopyButton value={req.email} title="Copy email" compact />
+                    </span>
                     <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">{req.phone}</span>
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <span>{req.phone}</span>
+                      <CopyButton value={req.phone} title="Copy phone" compact />
+                    </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <a
@@ -1001,12 +1035,16 @@ const AdminsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') =>
                   {a.uid} {a.label ? `• ${a.label}` : ''}
                 </div>
               </div>
-              <button
-                onClick={() => handleRemove(a.uid)}
-                className="text-red-600 hover:bg-red-50 px-3 py-1.5 rounded text-xs font-bold"
-              >
-                Remove
-              </button>
+              <TwoStepConfirmButton
+                label="Remove"
+                confirmLabel="Sure?"
+                cancelLabel="No"
+                busyLabel="Removing..."
+                className="text-red-600 hover:bg-red-50 border border-red-200 px-3 py-1.5 rounded text-xs font-bold transition"
+                confirmClassName="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded text-xs font-bold transition"
+                cancelClassName="border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 px-2.5 py-1.5 rounded text-xs font-bold transition"
+                onConfirm={() => handleRemove(a.uid)}
+              />
             </div>
           ))
         )}
@@ -1020,7 +1058,7 @@ const AdsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => vo
   const [loading, setLoading] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<Partial<Ad>>({
     title: '',
@@ -1086,7 +1124,6 @@ const AdsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => vo
   const handleDelete = async (id: string) => {
     try {
       await dataService.deleteAd(id);
-      setConfirmDeleteId(null);
       await loadAds();
       onNotify('Ad deleted', 'success');
     } catch (err) {
@@ -1110,18 +1147,49 @@ const AdsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => vo
     });
   };
 
+  const handleRestoreDefaults = async () => {
+    setRestoring(true);
+    try {
+      const added = await dataService.seedDefaultAds(ads.map((a) => a.id));
+      await loadAds();
+      onNotify(
+        added > 0
+          ? `Added ${added} default banner${added === 1 ? '' : 's'} to Firestore.`
+          : 'All default banners are already in your store.',
+        'success'
+      );
+    } catch (err) {
+      console.error(err);
+      onNotify('Failed to restore default banners', 'error');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   return (
     <div>
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
         <h2 className="text-xl font-bold text-gray-800">Carousel Ads ({ads.length})</h2>
-        <button
-          onClick={() => {
-            isAdding ? resetForm() : setIsAdding(true);
-          }}
-          className={`${isAdding ? 'bg-gray-500' : 'bg-blue-600'} text-white px-5 py-2 rounded-lg font-bold transition`}
-        >
-          {isAdding ? 'Cancel' : '+ New Ad'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {ads.length < 4 && (
+            <button
+              type="button"
+              disabled={restoring}
+              onClick={() => void handleRestoreDefaults()}
+              className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 px-4 py-2 rounded-lg text-sm font-semibold transition disabled:opacity-50"
+            >
+              {restoring ? 'Restoring...' : 'Restore Default Banners'}
+            </button>
+          )}
+          <button
+            onClick={() => {
+              isAdding ? resetForm() : setIsAdding(true);
+            }}
+            className={`${isAdding ? 'bg-gray-500' : 'bg-blue-600'} text-white px-5 py-2 rounded-lg font-bold transition`}
+          >
+            {isAdding ? 'Cancel' : '+ New Ad'}
+          </button>
+        </div>
       </div>
 
       {isAdding && (
@@ -1191,11 +1259,16 @@ const AdsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => vo
               </div>
               <div className="flex gap-2">
                 <button onClick={() => handleEdit(ad)} className="text-blue-600 hover:bg-blue-50 px-3 py-1.5 rounded text-sm font-bold">Edit</button>
-                {confirmDeleteId === ad.id ? (
-                  <button onClick={() => handleDelete(ad.id)} className="bg-red-600 text-white px-3 py-1.5 rounded text-sm font-bold">Confirm</button>
-                ) : (
-                  <button onClick={() => setConfirmDeleteId(ad.id)} className="text-red-600 hover:bg-red-50 px-3 py-1.5 rounded text-sm font-bold">Delete</button>
-                )}
+                <TwoStepConfirmButton
+                  label="Delete"
+                  confirmLabel="Sure?"
+                  cancelLabel="No"
+                  busyLabel="Deleting..."
+                  className="text-red-600 hover:bg-red-50 px-3 py-1.5 rounded text-sm font-bold transition"
+                  confirmClassName="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded text-sm font-bold transition"
+                  cancelClassName="border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 px-2.5 py-1.5 rounded text-sm font-bold transition"
+                  onConfirm={() => handleDelete(ad.id)}
+                />
               </div>
             </div>
           ))}
@@ -1205,18 +1278,28 @@ const AdsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => vo
   );
 };
 
+type OrderFilterValue = 'All' | 'PAYMENTS_PENDING' | 'AWAITING_PAYMENT' | 'PAYMENT_VERIFIED' | OrderStatus;
+
 const OrdersTable: React.FC<{
   orders: Order[];
   onStatusChange: (id: string, s: OrderStatus, cancellationReason?: string) => Promise<void>;
+  onVerifyPayment: (id: string, status: Extract<PaymentStatus, 'VERIFIED' | 'REJECTED'>) => Promise<void>;
   onDateChange: (id: string, d: string) => void;
   onDeleteOrder: (id: string) => void;
   onRefresh: () => Promise<void>;
-}> = ({ orders, onStatusChange, onDateChange, onDeleteOrder, onRefresh }) => {
+}> = ({ orders, onStatusChange, onVerifyPayment, onDateChange, onDeleteOrder, onRefresh }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<OrderFilterValue>('All');
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+
+  const pendingPaymentsCount = orders.filter(
+    (o) =>
+      o.status !== 'Cancelled' &&
+      o.paymentMethod === 'ONLINE' &&
+      getEffectivePaymentStatus(o) === 'PENDING_VERIFICATION'
+  ).length;
 
   const handleManualRefresh = async () => {
     setRefreshing(true);
@@ -1227,14 +1310,42 @@ const OrdersTable: React.FC<{
     }
   };
 
+  const handleVerifyClick = async (orderId: string, status: Extract<PaymentStatus, 'VERIFIED' | 'REJECTED'>) => {
+    setVerifyingId(orderId);
+    try {
+      await onVerifyPayment(orderId, status);
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
   const filteredOrders = orders.filter((order) => {
     const query = searchTerm.toLowerCase();
     const matchesSearch =
       order.id.toLowerCase().includes(query) ||
       order.userName.toLowerCase().includes(query) ||
       (order.contactNumber || '').toLowerCase().includes(query) ||
+      (order.utrNumber || '').toLowerCase().includes(query) ||
       (order.cancellationReason || '').toLowerCase().includes(query);
-    const matchesStatus = statusFilter === 'All' || order.status === statusFilter;
+
+    const effPayment = getEffectivePaymentStatus(order);
+    let matchesStatus = true;
+    if (statusFilter === 'PAYMENTS_PENDING') {
+      matchesStatus =
+        order.status !== 'Cancelled' &&
+        order.paymentMethod === 'ONLINE' &&
+        effPayment === 'PENDING_VERIFICATION';
+    } else if (statusFilter === 'AWAITING_PAYMENT') {
+      matchesStatus =
+        order.status !== 'Cancelled' &&
+        order.paymentMethod === 'ONLINE' &&
+        (effPayment === 'AWAITING_PAYMENT' || effPayment === 'REJECTED');
+    } else if (statusFilter === 'PAYMENT_VERIFIED') {
+      matchesStatus = order.paymentMethod === 'ONLINE' && effPayment === 'VERIFIED';
+    } else if (statusFilter !== 'All') {
+      matchesStatus = order.status === statusFilter;
+    }
+
     return matchesSearch && matchesStatus;
   });
 
@@ -1246,8 +1357,8 @@ const OrdersTable: React.FC<{
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-      <div className="p-4 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-50/50">
-        <div className="flex flex-col sm:flex-row gap-3 w-full max-w-2xl">
+      <div className="p-4 border-b border-gray-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-gray-50/50">
+        <div className="flex flex-col sm:flex-row gap-3 w-full max-w-3xl">
           <div className="relative flex-1">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
               <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1257,24 +1368,53 @@ const OrdersTable: React.FC<{
             <input
               type="text"
               className="input-primary pl-10"
-              placeholder="Search order ID, customer, phone, or reason..."
+              placeholder="Search order ID, customer, phone, UTR..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'All' | OrderStatus)}
-            className="input-primary sm:w-44 font-medium"
+            onChange={(e) => setStatusFilter(e.target.value as OrderFilterValue)}
+            className="input-primary sm:w-56 font-medium"
             aria-label="Filter orders by status"
           >
             <option value="All">All Statuses</option>
-            <option value="Pending">Pending</option>
-            <option value="Processing">Processing</option>
-            <option value="Shipped">Shipped</option>
-            <option value="Delivered">Delivered</option>
-            <option value="Cancelled">Cancelled</option>
+            <option value="PAYMENTS_PENDING">Payments Pending Verification</option>
+            <option value="AWAITING_PAYMENT">Awaiting Payment</option>
+            <option value="PAYMENT_VERIFIED">Payment Verified</option>
+            <option value="Pending">Order: Pending</option>
+            <option value="Processing">Order: Processing</option>
+            <option value="Shipped">Order: Shipped</option>
+            <option value="Delivered">Order: Delivered</option>
+            <option value="Cancelled">Order: Cancelled</option>
           </select>
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter((prev) => (prev === 'PAYMENTS_PENDING' ? 'All' : 'PAYMENTS_PENDING'))
+            }
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
+              statusFilter === 'PAYMENTS_PENDING'
+                ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                : pendingPaymentsCount > 0
+                ? 'bg-slate-100 text-slate-900 border-slate-300 hover:bg-slate-200'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <span>Payments Pending</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                statusFilter === 'PAYMENTS_PENDING'
+                  ? 'bg-white/20 text-white'
+                  : pendingPaymentsCount > 0
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {pendingPaymentsCount}
+            </span>
+          </button>
         </div>
         <div className="flex items-center gap-3 shrink-0">
           <div className="text-sm text-gray-500 font-medium whitespace-nowrap">
@@ -1295,7 +1435,7 @@ const OrdersTable: React.FC<{
           <thead className="bg-gray-50">
             <tr>
               <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Order Details</th>
-              <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Items</th>
+              <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Items &amp; Payment</th>
               <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Fulfillment</th>
               <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Actions</th>
             </tr>
@@ -1304,18 +1444,30 @@ const OrdersTable: React.FC<{
             {filteredOrders.map((order) => {
               const addressStr = formatAddress(order.deliveryAddress);
               const waDigits = toWhatsAppDigits(order.contactNumber);
+              const effPayment = getEffectivePaymentStatus(order);
+              const canVerifyOnline =
+                order.paymentMethod === 'ONLINE' &&
+                order.status !== 'Cancelled' &&
+                effPayment !== 'VERIFIED';
               return (
                 <tr key={order.id} className={order.status === 'Cancelled' ? 'bg-red-50/20 hover:bg-red-50/40 transition-colors' : 'hover:bg-gray-50 transition-colors'}>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm font-bold text-gray-900">#{order.id.slice(-6)}</div>
+                    <div className="flex items-center gap-1.5 text-sm font-bold text-gray-900">
+                      <span>#{order.id.slice(-6)}</span>
+                      <CopyButton value={order.id} title="Copy full Order ID" compact />
+                    </div>
                     <div className="text-sm text-gray-600">{order.userName}</div>
-                    <div className="text-xs text-gray-400">{new Date(order.date).toLocaleDateString()}</div>
-                    <div className="text-xs mt-1 text-blue-600">{order.contactNumber}</div>
-                    <div className="text-xs mt-1 text-gray-500 truncate max-w-xs" title={addressStr}>
-                      {addressStr}
+                    <div className="text-[11px] text-gray-500">{formatTimestamp(order.date)}</div>
+                    <div className="flex items-center gap-1.5 text-xs mt-1 text-slate-700 font-mono">
+                      <span>{order.contactNumber}</span>
+                      {order.contactNumber && <CopyButton value={order.contactNumber} title="Copy phone" compact />}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-xs mt-1 text-gray-500 max-w-xs">
+                      <span className="truncate" title={addressStr}>{addressStr}</span>
+                      {addressStr && addressStr !== 'N/A' && <CopyButton value={addressStr} title="Copy address" compact />}
                     </div>
                   </td>
-                  <td className="px-6 py-4 min-w-[220px]">
+                  <td className="px-6 py-4 min-w-[230px]">
                     <ul className="list-disc list-inside text-sm text-gray-600">
                       {order.items.map((i) => (
                         <li key={i.id} className="truncate max-w-[220px]">
@@ -1327,6 +1479,57 @@ const OrdersTable: React.FC<{
                       Total: ₹{order.totalAmount}{' '}
                       <span className="text-xs font-normal text-gray-500">({order.paymentMethod})</span>
                     </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <PaymentStatusBadge
+                        paymentMethod={order.paymentMethod}
+                        paymentStatus={order.paymentStatus}
+                        orderStatus={order.status}
+                      />
+                      {order.utrNumber && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
+                          <span>UTR: {order.utrNumber}</span>
+                          <CopyButton value={order.utrNumber} title="Copy UTR" compact />
+                        </span>
+                      )}
+                    </div>
+                    {(order.paymentSubmittedAt || order.paymentVerifiedAt) && (
+                      <div className="mt-1 space-y-0.5 text-[10px] text-slate-500">
+                        {order.paymentSubmittedAt && (
+                          <div>Submitted: {formatTimestamp(order.paymentSubmittedAt)}</div>
+                        )}
+                        {order.paymentVerifiedAt && (
+                          <div>Verified: {formatTimestamp(order.paymentVerifiedAt)}</div>
+                        )}
+                      </div>
+                    )}
+                    {canVerifyOnline && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        <TwoStepConfirmButton
+                          label="Confirm Payment"
+                          confirmLabel="Confirm"
+                          cancelLabel="No"
+                          busyLabel="Saving..."
+                          disabled={verifyingId === order.id}
+                          className="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition shadow-sm"
+                          confirmClassName="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition shadow-sm"
+                          cancelClassName="px-2 py-1 rounded-md bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 text-[11px] font-bold transition"
+                          onConfirm={() => handleVerifyClick(order.id, 'VERIFIED')}
+                        />
+                        {effPayment === 'PENDING_VERIFICATION' && (
+                          <TwoStepConfirmButton
+                            label="Not Received"
+                            confirmLabel="Sure?"
+                            cancelLabel="No"
+                            busyLabel="Saving..."
+                            disabled={verifyingId === order.id}
+                            className="px-2.5 py-1 rounded-md bg-white hover:bg-red-50 text-red-700 border border-red-200 text-[11px] font-bold transition"
+                            confirmClassName="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold transition"
+                            cancelClassName="px-2 py-1 rounded-md bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 text-[11px] font-bold transition"
+                            onConfirm={() => handleVerifyClick(order.id, 'REJECTED')}
+                          />
+                        )}
+                      </div>
+                    )}
                     {order.status === 'Cancelled' && (
                       <div className="mt-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 max-w-xs whitespace-normal">
                         <div className="font-bold">
@@ -1357,16 +1560,12 @@ const OrdersTable: React.FC<{
                             void onStatusChange(order.id, next).catch(() => {});
                           }
                         }}
-                        className={`text-xs font-bold py-1 px-2 rounded border focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer ${
+                        className={`text-xs font-bold py-1 px-2 rounded border focus:outline-none focus:ring-1 focus:ring-slate-400 cursor-pointer ${
                           order.status === 'Delivered'
-                            ? 'bg-green-50 text-green-700 border-green-200'
+                            ? 'bg-slate-900 text-white border-slate-900'
                             : order.status === 'Cancelled'
                             ? 'bg-red-50 text-red-700 border-red-200'
-                            : order.status === 'Processing'
-                            ? 'bg-blue-50 text-blue-700 border-blue-200'
-                            : order.status === 'Shipped'
-                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                            : 'bg-yellow-50 text-yellow-700 border-yellow-200'
+                            : 'bg-slate-100 text-slate-800 border-slate-300'
                         }`}
                       >
                         <option value="Pending">Pending</option>
@@ -1406,24 +1605,17 @@ const OrdersTable: React.FC<{
                           Chat
                         </a>
                       )}
-                      {confirmDeleteId === order.id ? (
-                        <button
-                          onClick={() => {
-                            onDeleteOrder(order.id);
-                            setConfirmDeleteId(null);
-                          }}
-                          className="bg-red-600 text-white px-3 py-1.5 rounded text-xs font-bold"
-                        >
-                          Confirm Delete
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => setConfirmDeleteId(order.id)}
-                          className="text-red-500 hover:bg-red-50 px-3 py-1.5 rounded text-xs font-bold border border-red-200"
-                        >
-                          Delete
-                        </button>
-                      )}
+                      <TwoStepConfirmButton
+                        label="Delete"
+                        confirmLabel="Sure?"
+                        cancelLabel="No"
+                        busyLabel="Deleting..."
+                        wrapperClassName="inline-flex items-center justify-center gap-1"
+                        className="w-full text-red-600 hover:bg-red-50 px-3 py-1.5 rounded text-xs font-bold border border-red-200 transition"
+                        confirmClassName="flex-1 bg-red-600 hover:bg-red-700 text-white px-2.5 py-1.5 rounded text-xs font-bold transition"
+                        cancelClassName="bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 px-2 py-1.5 rounded text-xs font-bold transition"
+                        onConfirm={() => onDeleteOrder(order.id)}
+                      />
                     </div>
                   </td>
                 </tr>
@@ -1467,7 +1659,6 @@ const InventoryManager: React.FC<{
   const [isAdding, setIsAdding] = useState(false);
   const [saving, setSaving] = useState(false);
   const [addingCatalog, setAddingCatalog] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [currentImageInput, setCurrentImageInput] = useState('');
   const [specsText, setSpecsText] = useState('');
@@ -1574,7 +1765,6 @@ const InventoryManager: React.FC<{
   const handleDelete = async (id: string) => {
     try {
       await dataService.deleteProduct(id);
-      setConfirmDeleteId(null);
       await onUpdate();
       onNotify('Product deleted', 'success');
     } catch (err) {
@@ -1746,15 +1936,17 @@ const InventoryManager: React.FC<{
                   <button onClick={() => handleEdit(p)} className="flex-1 bg-blue-50 text-blue-600 hover:bg-blue-100 text-xs font-bold py-1.5 rounded transition">
                     Edit
                   </button>
-                  {confirmDeleteId === p.id ? (
-                    <button onClick={() => handleDelete(p.id)} className="flex-1 bg-red-600 text-white text-xs font-bold py-1.5 rounded transition">
-                      Confirm
-                    </button>
-                  ) : (
-                    <button onClick={() => setConfirmDeleteId(p.id)} className="flex-1 bg-red-50 text-red-500 hover:bg-red-100 text-xs font-bold py-1.5 rounded transition">
-                      Delete
-                    </button>
-                  )}
+                  <TwoStepConfirmButton
+                    label="Delete"
+                    confirmLabel="Sure?"
+                    cancelLabel="No"
+                    busyLabel="Deleting..."
+                    wrapperClassName="flex-1 inline-flex items-center gap-1"
+                    className="flex-1 bg-red-50 text-red-600 hover:bg-red-100 text-xs font-bold py-1.5 rounded transition"
+                    confirmClassName="flex-1 bg-red-600 hover:bg-red-700 text-white text-xs font-bold py-1.5 rounded transition"
+                    cancelClassName="bg-white border border-slate-300 hover:bg-slate-50 text-slate-600 text-xs font-bold py-1.5 px-2 rounded transition"
+                    onConfirm={() => handleDelete(p.id)}
+                  />
                 </div>
               </div>
             </div>
