@@ -37,20 +37,17 @@ interface UpiPaymentCardProps {
   note?: string;
   mode?: 'apps' | 'qr' | 'full';
   footerText?: string;
+  onLaunchUpi?: () => void;
+  onSaveQr?: () => void;
 }
-
-const UPI_APPS: { key: UpiAppKey; name: string; subtitle: string }[] = [
-  { key: 'gpay', name: 'Google Pay', subtitle: 'Open GPay' },
-  { key: 'phonepe', name: 'PhonePe', subtitle: 'Open PhonePe' },
-  { key: 'paytm', name: 'Paytm', subtitle: 'Open Paytm' },
-  { key: 'bhim', name: 'BHIM / Any UPI', subtitle: 'Choose installed app' },
-];
 
 export const UpiPaymentCard: React.FC<UpiPaymentCardProps> = ({
   amount,
   note = 'Still Searching Order',
   mode = 'full',
   footerText,
+  onLaunchUpi,
+  onSaveQr,
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [qrError, setQrError] = useState<string | null>(null);
@@ -114,27 +111,23 @@ export const UpiPaymentCard: React.FC<UpiPaymentCardProps> = ({
     return (
       <div className="pt-3 space-y-3">
         <p className="text-xs text-slate-600">
-          Tap your UPI app to pay <strong className="text-slate-900">₹{formattedAmount}</strong> to{' '}
-          <strong className="text-slate-900">{STORE_UPI_PAYEE_NAME}</strong>.
+          Tap below to pay <strong className="text-slate-900">₹{formattedAmount}</strong> to{' '}
+          <strong className="text-slate-900">{STORE_UPI_PAYEE_NAME}</strong> using any UPI app installed on your phone.
         </p>
 
-        <div className="grid grid-cols-2 gap-2">
-          {UPI_APPS.map((app) => (
-            <a
-              key={app.key}
-              href={buildUpiAppUri(app.key, safeAmount, note)}
-              className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white hover:border-slate-900 hover:bg-slate-50 px-3 py-2.5 transition"
-            >
-              <div className="min-w-0 text-left">
-                <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">{app.name}</div>
-                <div className="text-[11px] text-slate-500 truncate">{app.subtitle}</div>
-              </div>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4 text-slate-400 shrink-0">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />
-              </svg>
-            </a>
-          ))}
-        </div>
+        <a
+          href={upiUri}
+          onClick={() => onLaunchUpi?.()}
+          className="w-full flex items-center justify-center gap-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-3 text-sm font-bold transition shadow-sm"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4 shrink-0">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" />
+          </svg>
+          <span>Pay using UPI Apps</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4 opacity-80 shrink-0">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />
+          </svg>
+        </a>
 
         {copyRows}
 
@@ -177,6 +170,7 @@ export const UpiPaymentCard: React.FC<UpiPaymentCardProps> = ({
               <a
                 href={qrDataUrl}
                 download={`stillsearching-upi-${safeAmount.toFixed(2)}.png`}
+                onClick={() => onSaveQr?.()}
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-3.5 h-3.5">
@@ -222,6 +216,7 @@ export const UpiPaymentCard: React.FC<UpiPaymentCardProps> = ({
               <a
                 href={qrDataUrl}
                 download={`stillsearching-upi-${safeAmount.toFixed(2)}.png`}
+                onClick={() => onSaveQr?.()}
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition"
               >
                 Save QR
@@ -231,17 +226,13 @@ export const UpiPaymentCard: React.FC<UpiPaymentCardProps> = ({
         </div>
       )}
       {showApps && (
-        <div className="grid grid-cols-2 gap-2">
-          {UPI_APPS.map((app) => (
-            <a
-              key={app.key}
-              href={buildUpiAppUri(app.key, safeAmount, note)}
-              className="rounded-lg border border-slate-200 bg-white hover:border-slate-900 px-3 py-2 text-xs font-bold text-slate-900 text-center transition"
-            >
-              {app.name}
-            </a>
-          ))}
-        </div>
+        <a
+          href={upiUri}
+          onClick={() => onLaunchUpi?.()}
+          className="w-full flex items-center justify-center gap-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 text-xs font-bold transition shadow-sm"
+        >
+          <span>Pay using UPI Apps</span>
+        </a>
       )}
       {copyRows}
       {footerText && <p className="text-[11px] text-slate-500">{footerText}</p>}

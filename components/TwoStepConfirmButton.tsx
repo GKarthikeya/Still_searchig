@@ -28,7 +28,7 @@ export const TwoStepConfirmButton: React.FC<TwoStepConfirmButtonProps> = ({
   disabled = false,
   className = 'px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition',
   confirmClassName = 'px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition',
-  cancelClassName = 'px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 text-xs font-bold transition',
+  cancelClassName = 'px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold transition',
   wrapperClassName = 'inline-flex items-center gap-1.5',
   autoResetMs = 5000,
   onConfirm,

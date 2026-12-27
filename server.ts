@@ -46,6 +46,10 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '100kb' }));
 
+  app.get('/api/health/ai', (_req, res) => {
+    res.json({ configured: Boolean(getGeminiClient()) });
+  });
+
   app.post('/api/ideas/titles', async (req, res) => {
     const domain = typeof req.body?.domain === 'string' ? req.body.domain.trim().slice(0, 120) : 'IoT';
     const theme = typeof req.body?.theme === 'string' ? req.body.theme.trim().slice(0, 120) : 'Smart';

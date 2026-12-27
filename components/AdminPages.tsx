@@ -25,6 +25,14 @@ import { SeasonalButtonsManager } from './SeasonalButtonsManager';
 import { PaymentStatusBadge, getEffectivePaymentStatus } from './StorePages';
 import { TwoStepConfirmButton } from './TwoStepConfirmButton';
 import { CopyButton, formatTimestamp } from './CopyButton';
+import {
+  formatAddressLines,
+  formatFullAddress,
+  formatCoordinates,
+  getMapsUrl,
+  hasGeoCoordinates,
+} from '../utils/formatAddress';
+import firebaseConfig from '../firebase-applet-config.json';
 
 interface AdminProps {
   products: Product[];
@@ -309,7 +317,13 @@ export const AdminDashboard: React.FC<AdminProps> = ({ products, orders, customP
         ) : activeTab === 'preview' ? (
           <StorefrontPreview />
         ) : (
-          <SettingsManager onNotify={onNotify} onRefresh={onRefresh} />
+          <SettingsManager
+            onNotify={onNotify}
+            onRefresh={onRefresh}
+            products={products}
+            orders={orders}
+            customProjects={customProjects}
+          />
         )}
       </div>
     </div>
@@ -597,7 +611,7 @@ const ProjectRequestsManager: React.FC<{
                       busyLabel="Deleting..."
                       className="h-9 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold transition-colors"
                       confirmClassName="h-9 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors"
-                      cancelClassName="h-9 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 text-xs font-semibold transition-colors"
+                      cancelClassName="h-9 px-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors"
                       onConfirm={() => handleDelete(req.id)}
                     />
                   </div>
@@ -680,13 +694,48 @@ const ProjectRequestsManager: React.FC<{
   );
 };
 
-const SettingsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => void; onRefresh: () => Promise<void> }> = ({ onNotify, onRefresh }) => {
+const SettingsManager: React.FC<{
+  onNotify: (m: string, t: 'success' | 'error') => void;
+  onRefresh: () => Promise<void>;
+  products: Product[];
+  orders: Order[];
+  customProjects: CustomProjectRequest[];
+}> = ({ onNotify, onRefresh, products, orders, customProjects }) => {
   const [settings, setSettings] = useState<SiteSettings>({ adminPhone: '', contactEmail: OWNER_CONTACT_EMAIL });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [sourceProjectId, setSourceProjectId] = useState('savvy-splice-k4flp');
   const [sourceDatabaseId, setSourceDatabaseId] = useState('ai-studio-electronics-1e499b83-9fba-4730-9704-cb8015178201');
   const [importing, setImporting] = useState(false);
+  const [testingDb, setTestingDb] = useState(false);
+  const [dbStatus, setDbStatus] = useState<{ state: 'idle' | 'ok' | 'error'; message?: string }>({ state: 'idle' });
+  const [aiStatus, setAiStatus] = useState<'checking' | 'configured' | 'missing' | 'unreachable'>('checking');
+
+  const checkAiHealth = async (notify = false) => {
+    setAiStatus('checking');
+    try {
+      const res = await fetch('/api/health/ai', { cache: 'no-store' });
+      if (!res.ok) {
+        setAiStatus('unreachable');
+        if (notify) onNotify('Could not reach the server AI status endpoint.', 'error');
+        return;
+      }
+      const data = (await res.json()) as { configured?: boolean };
+      const next = data.configured ? 'configured' : 'missing';
+      setAiStatus(next);
+      if (notify) {
+        onNotify(
+          data.configured
+            ? 'AI Project Generator key is configured on the server.'
+            : 'GEMINI_API_KEY is not set on the server yet.',
+          data.configured ? 'success' : 'error'
+        );
+      }
+    } catch {
+      setAiStatus('unreachable');
+      if (notify) onNotify('Could not reach the server AI status endpoint.', 'error');
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -702,10 +751,75 @@ const SettingsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') 
       .finally(() => {
         if (active) setLoading(false);
       });
+
+    fetch('/api/health/ai', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          setAiStatus('unreachable');
+          return;
+        }
+        const data = (await res.json()) as { configured?: boolean };
+        if (active) setAiStatus(data.configured ? 'configured' : 'missing');
+      })
+      .catch(() => {
+        if (active) setAiStatus('unreachable');
+      });
+
     return () => {
       active = false;
     };
   }, [onNotify]);
+
+  const handleTestConnection = async () => {
+    setTestingDb(true);
+    const started = performance.now();
+    try {
+      await dataService.getSettings();
+      const ms = Math.round(performance.now() - started);
+      setDbStatus({ state: 'ok', message: `Connected and responded in ${ms} ms` });
+      onNotify(`Database connection OK (${ms} ms)`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach Firestore database';
+      setDbStatus({ state: 'error', message: msg });
+      onNotify('Database connection check failed', 'error');
+    } finally {
+      setTestingDb(false);
+    }
+  };
+
+  const handleExportBackup = () => {
+    try {
+      const now = new Date();
+      const dateStamp = now.toISOString().slice(0, 10);
+      const payload = {
+        exportedAt: now.toISOString(),
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId,
+        counts: {
+          products: products.length,
+          orders: orders.length,
+          customProjects: customProjects.length,
+        },
+        products,
+        orders,
+        customProjects,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `stillsearching-backup-${dateStamp}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      onNotify('Backup exported as JSON file', 'success');
+    } catch (err) {
+      console.error(err);
+      onNotify('Failed to export database backup', 'error');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -782,6 +896,125 @@ const SettingsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') 
             {saving ? 'Saving...' : 'Save Settings'}
           </button>
         </form>
+      </div>
+
+      <div className="bg-white p-6 md:p-8 rounded-xl border border-slate-200 shadow-sm space-y-5">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">Database Connection &amp; Backup</h2>
+          <p className="text-xs text-slate-500 mt-1">
+            Your Firestore database connects automatically when published or deployed—no manual connection string needed.
+          </p>
+        </div>
+
+        <div className="space-y-3">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Firebase Project ID</div>
+              <div className="text-sm font-mono font-semibold text-slate-900 truncate">{firebaseConfig.projectId}</div>
+            </div>
+            <CopyButton value={firebaseConfig.projectId} title="Copy Project ID" compact />
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Firestore Database ID</div>
+              <div className="text-sm font-mono font-semibold text-slate-900 truncate">{firebaseConfig.firestoreDatabaseId}</div>
+            </div>
+            <CopyButton value={firebaseConfig.firestoreDatabaseId} title="Copy Database ID" compact />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3">
+          <div className="rounded-lg border border-slate-200 p-3 text-center">
+            <div className="text-lg font-extrabold text-slate-900 tabular-nums">{products.length}</div>
+            <div className="text-[11px] font-semibold text-slate-500">Products</div>
+          </div>
+          <div className="rounded-lg border border-slate-200 p-3 text-center">
+            <div className="text-lg font-extrabold text-slate-900 tabular-nums">{orders.length}</div>
+            <div className="text-[11px] font-semibold text-slate-500">Orders</div>
+          </div>
+          <div className="rounded-lg border border-slate-200 p-3 text-center">
+            <div className="text-lg font-extrabold text-slate-900 tabular-nums">{customProjects.length}</div>
+            <div className="text-[11px] font-semibold text-slate-500">Project Requests</div>
+          </div>
+        </div>
+
+        {dbStatus.state !== 'idle' && (
+          <div
+            className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+              dbStatus.state === 'ok'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-red-200 bg-red-50 text-red-700'
+            }`}
+          >
+            {dbStatus.message}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleTestConnection}
+            disabled={testingDb}
+            className="bg-slate-900 hover:bg-slate-800 text-white font-semibold px-4 py-2.5 rounded-lg text-sm transition shadow-sm disabled:opacity-50"
+          >
+            {testingDb ? 'Testing...' : 'Test Connection'}
+          </button>
+          <button
+            type="button"
+            onClick={handleExportBackup}
+            className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold px-4 py-2.5 rounded-lg text-sm transition"
+          >
+            Export Backup (JSON)
+          </button>
+        </div>
+
+        <p className="text-xs text-slate-500 leading-relaxed border-t border-slate-100 pt-4">
+          When connecting a custom domain like <strong>stillsearching.in</strong>, add both <code>stillsearching.in</code> and <code>www.stillsearching.in</code> under Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains so Google Sign-In works properly.
+        </p>
+      </div>
+
+      <div className="bg-white p-6 md:p-8 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">AI Project Generator Status</h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Powers the <strong>Generate Project</strong> ideas and build guides securely on the server.
+            </p>
+          </div>
+          <span
+            className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-bold border ${
+              aiStatus === 'configured'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : aiStatus === 'checking'
+                  ? 'bg-slate-100 text-slate-600 border-slate-200'
+                  : aiStatus === 'missing'
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-red-50 text-red-700 border-red-200'
+            }`}
+          >
+            {aiStatus === 'configured'
+              ? 'Configured'
+              : aiStatus === 'checking'
+                ? 'Checking...'
+                : aiStatus === 'missing'
+                  ? 'API Key Missing'
+                  : 'Server Unavailable'}
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-3.5">
+          For security, API keys are never entered or stored inside the Admin UI or browser database. Add your free <code>GEMINI_API_KEY</code> in <strong>Settings &rarr; Secrets</strong> (in AI Studio) or in your hosting provider&apos;s server <strong>Environment Variables</strong>, then restart or redeploy.
+        </p>
+
+        <button
+          type="button"
+          onClick={() => void checkAiHealth(true)}
+          disabled={aiStatus === 'checking'}
+          className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold px-4 py-2 rounded-lg text-sm transition disabled:opacity-50"
+        >
+          {aiStatus === 'checking' ? 'Checking...' : 'Recheck Status'}
+        </button>
       </div>
 
       <div className="bg-white p-6 md:p-8 rounded-xl border border-gray-200 shadow-sm">
@@ -894,10 +1127,40 @@ const UsersManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => 
               <tr key={u.id} className="hover:bg-gray-50">
                 <td className="px-6 py-4 text-sm font-bold text-gray-900">{u.name}</td>
                 <td className="px-6 py-4 text-sm text-gray-600">{u.email}</td>
-                <td className="px-6 py-4 text-xs text-gray-500">
-                  {u.address
-                    ? `${u.address.roomNumber}, ${u.address.hostelBlock} (${u.address.phone})`
-                    : u.hostelBlock || 'Not saved yet'}
+                <td className="px-6 py-4 text-xs text-slate-600 max-w-xs">
+                  {u.address ? (
+                    <div className="space-y-1">
+                      <div className="flex items-start gap-1.5">
+                        <span className="leading-relaxed">{formatAddressLines(u.address)}</span>
+                        <CopyButton value={formatFullAddress(u.address, true)} title="Copy address" compact />
+                      </div>
+                      {u.address.phone && (
+                        <div className="font-mono text-slate-500">{u.address.phone}</div>
+                      )}
+                      {hasGeoCoordinates(u.address) && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-mono text-slate-500">
+                            {formatCoordinates(u.address.latitude, u.address.longitude)}
+                          </span>
+                          <CopyButton
+                            value={formatCoordinates(u.address.latitude, u.address.longitude)}
+                            title="Copy GPS coordinates"
+                            compact
+                          />
+                          <a
+                            href={getMapsUrl(u.address.latitude, u.address.longitude)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-slate-900 underline hover:text-slate-700"
+                          >
+                            View Map
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    u.hostelBlock || 'Not saved yet'
+                  )}
                 </td>
                 <td className="px-6 py-4 text-xs">
                   <button
@@ -1042,7 +1305,7 @@ const AdminsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') =>
                 busyLabel="Removing..."
                 className="text-red-600 hover:bg-red-50 border border-red-200 px-3 py-1.5 rounded text-xs font-bold transition"
                 confirmClassName="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded text-xs font-bold transition"
-                cancelClassName="border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 px-2.5 py-1.5 rounded text-xs font-bold transition"
+                cancelClassName="border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-2.5 py-1.5 rounded text-xs font-bold transition"
                 onConfirm={() => handleRemove(a.uid)}
               />
             </div>
@@ -1185,7 +1448,7 @@ const AdsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => vo
             onClick={() => {
               isAdding ? resetForm() : setIsAdding(true);
             }}
-            className={`${isAdding ? 'bg-gray-500' : 'bg-blue-600'} text-white px-5 py-2 rounded-lg font-bold transition`}
+            className={`${isAdding ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'} text-white px-5 py-2 rounded-lg font-bold transition`}
           >
             {isAdding ? 'Cancel' : '+ New Ad'}
           </button>
@@ -1266,7 +1529,7 @@ const AdsManager: React.FC<{ onNotify: (m: string, t: 'success' | 'error') => vo
                   busyLabel="Deleting..."
                   className="text-red-600 hover:bg-red-50 px-3 py-1.5 rounded text-sm font-bold transition"
                   confirmClassName="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded text-sm font-bold transition"
-                  cancelClassName="border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 px-2.5 py-1.5 rounded text-sm font-bold transition"
+                  cancelClassName="border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-2.5 py-1.5 rounded text-sm font-bold transition"
                   onConfirm={() => handleDelete(ad.id)}
                 />
               </div>
@@ -1349,11 +1612,7 @@ const OrdersTable: React.FC<{
     return matchesSearch && matchesStatus;
   });
 
-  const formatAddress = (addr: Order['deliveryAddress'] | string) => {
-    if (typeof addr === 'string') return addr;
-    if (!addr) return 'N/A';
-    return `${addr.fullName}, ${addr.roomNumber}, ${addr.hostelBlock}`;
-  };
+  const formatAddress = (addr: Order['deliveryAddress'] | string) => formatFullAddress(addr);
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
@@ -1462,10 +1721,37 @@ const OrdersTable: React.FC<{
                       <span>{order.contactNumber}</span>
                       {order.contactNumber && <CopyButton value={order.contactNumber} title="Copy phone" compact />}
                     </div>
-                    <div className="flex items-center gap-1.5 text-xs mt-1 text-gray-500 max-w-xs">
-                      <span className="truncate" title={addressStr}>{addressStr}</span>
+                    <div className="flex items-start gap-1.5 text-xs mt-1 text-gray-500 max-w-xs whitespace-normal">
+                      <span className="leading-snug" title={addressStr}>{addressStr}</span>
                       {addressStr && addressStr !== 'N/A' && <CopyButton value={addressStr} title="Copy address" compact />}
                     </div>
+                    {hasGeoCoordinates(order.deliveryAddress) && (
+                      <div className="mt-1 space-y-0.5 max-w-xs whitespace-normal">
+                        {order.deliveryAddress.locationText && (
+                          <div className="text-[11px] text-slate-500 truncate" title={order.deliveryAddress.locationText}>
+                            {order.deliveryAddress.locationText}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-mono text-slate-500">
+                            {formatCoordinates(order.deliveryAddress.latitude, order.deliveryAddress.longitude)}
+                          </span>
+                          <CopyButton
+                            value={formatCoordinates(order.deliveryAddress.latitude, order.deliveryAddress.longitude)}
+                            title="Copy GPS coordinates"
+                            compact
+                          />
+                          <a
+                            href={getMapsUrl(order.deliveryAddress.latitude, order.deliveryAddress.longitude)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-slate-900 underline hover:text-slate-700"
+                          >
+                            View Map
+                          </a>
+                        </div>
+                      </div>
+                    )}
                   </td>
                   <td className="px-6 py-4 min-w-[230px]">
                     <ul className="list-disc list-inside text-sm text-gray-600">
@@ -1512,7 +1798,7 @@ const OrdersTable: React.FC<{
                           disabled={verifyingId === order.id}
                           className="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition shadow-sm"
                           confirmClassName="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition shadow-sm"
-                          cancelClassName="px-2 py-1 rounded-md bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 text-[11px] font-bold transition"
+                          cancelClassName="px-2 py-1 rounded-md bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-bold transition"
                           onConfirm={() => handleVerifyClick(order.id, 'VERIFIED')}
                         />
                         {effPayment === 'PENDING_VERIFICATION' && (
@@ -1524,7 +1810,7 @@ const OrdersTable: React.FC<{
                             disabled={verifyingId === order.id}
                             className="px-2.5 py-1 rounded-md bg-white hover:bg-red-50 text-red-700 border border-red-200 text-[11px] font-bold transition"
                             confirmClassName="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold transition"
-                            cancelClassName="px-2 py-1 rounded-md bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 text-[11px] font-bold transition"
+                            cancelClassName="px-2 py-1 rounded-md bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-bold transition"
                             onConfirm={() => handleVerifyClick(order.id, 'REJECTED')}
                           />
                         )}
@@ -1613,7 +1899,7 @@ const OrdersTable: React.FC<{
                         wrapperClassName="inline-flex items-center justify-center gap-1"
                         className="w-full text-red-600 hover:bg-red-50 px-3 py-1.5 rounded text-xs font-bold border border-red-200 transition"
                         confirmClassName="flex-1 bg-red-600 hover:bg-red-700 text-white px-2.5 py-1.5 rounded text-xs font-bold transition"
-                        cancelClassName="bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 px-2 py-1.5 rounded text-xs font-bold transition"
+                        cancelClassName="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-2 py-1.5 rounded text-xs font-bold transition"
                         onConfirm={() => onDeleteOrder(order.id)}
                       />
                     </div>
@@ -1810,7 +2096,7 @@ const InventoryManager: React.FC<{
             if (isAdding) resetForm();
             else setIsAdding(true);
           }}
-          className={`${isAdding ? 'bg-gray-500 hover:bg-gray-600' : 'bg-blue-600 hover:bg-blue-700'} text-white px-5 py-2.5 rounded-lg transition shadow-sm font-medium flex items-center gap-2`}
+          className={`${isAdding ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'} text-white px-5 py-2.5 rounded-lg transition shadow-sm font-medium flex items-center gap-2`}
         >
           {isAdding ? 'Cancel' : '+ Add Product'}
         </button>
@@ -1944,7 +2230,7 @@ const InventoryManager: React.FC<{
                     wrapperClassName="flex-1 inline-flex items-center gap-1"
                     className="flex-1 bg-red-50 text-red-600 hover:bg-red-100 text-xs font-bold py-1.5 rounded transition"
                     confirmClassName="flex-1 bg-red-600 hover:bg-red-700 text-white text-xs font-bold py-1.5 rounded transition"
-                    cancelClassName="bg-white border border-slate-300 hover:bg-slate-50 text-slate-600 text-xs font-bold py-1.5 px-2 rounded transition"
+                    cancelClassName="bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 text-xs font-bold py-1.5 px-2 rounded transition"
                     onConfirm={() => handleDelete(p.id)}
                   />
                 </div>

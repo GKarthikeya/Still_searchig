@@ -82,12 +82,34 @@ function clampNum(value: unknown, min: number, max: number, fallback = 0): numbe
 }
 
 function sanitizeAddress(addr: Address): Address {
-  return {
-    fullName: clampStr(addr.fullName, 120, 'Student'),
-    hostelBlock: clampStr(addr.hostelBlock, 100, 'Campus'),
-    roomNumber: clampStr(addr.roomNumber, 40, 'N/A'),
+  const clean: Address = {
+    fullName: clampStr(addr.fullName, 120, 'Customer'),
+    hostelBlock: clampStr(addr.hostelBlock, 160, 'Not provided'),
+    roomNumber: clampStr(addr.roomNumber, 80, 'N/A'),
     phone: clampStr(addr.phone, 30, '0000000000'),
   };
+  const landmark = clampStr(addr.landmark, 120);
+  if (landmark) clean.landmark = landmark;
+  const city = clampStr(addr.city, 80);
+  if (city) clean.city = city;
+  const pincode = clampStr(addr.pincode, 12);
+  if (pincode) clean.pincode = pincode;
+  if (
+    typeof addr.latitude === 'number' &&
+    Number.isFinite(addr.latitude) &&
+    addr.latitude >= -90 &&
+    addr.latitude <= 90 &&
+    typeof addr.longitude === 'number' &&
+    Number.isFinite(addr.longitude) &&
+    addr.longitude >= -180 &&
+    addr.longitude <= 180
+  ) {
+    clean.latitude = Number(addr.latitude.toFixed(6));
+    clean.longitude = Number(addr.longitude.toFixed(6));
+  }
+  const locationText = clampStr(addr.locationText, 240);
+  if (locationText) clean.locationText = locationText;
+  return clean;
 }
 
 const PENDING_PHONE_PREFIX = 'ss_pending_phone_';

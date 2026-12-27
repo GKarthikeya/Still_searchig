@@ -8,6 +8,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { BrandWordmark } from './components/BrandWordmark';
 import { ProjectInquiryWidget } from './components/ProjectInquiryWidget';
 import { ButtonThemesProvider } from './components/ButtonThemesContext';
+import { SiteIntroTour, INTRO_TOUR_STORAGE_KEY } from './components/SiteIntroTour';
 import { dataService } from './services/dataService';
 import { auth } from './firebase';
 import { Product, CartItem, User, Order, PaymentStatus, CustomProjectRequest, Address, ProductRatingSummary, OWNER_CONTACT_EMAIL } from './types';
@@ -105,7 +106,7 @@ const Navbar: React.FC<{
               Store
             </Link>
 
-            <Link to="/ideas" className={`px-3.5 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-all duration-150 active:scale-[0.97] ${location.pathname === '/ideas' ? 'bg-blue-600/10 text-blue-700' : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'}`}>
+            <Link to="/ideas" data-tour="ideas" className={`px-3.5 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-all duration-150 active:scale-[0.97] ${location.pathname === '/ideas' ? 'bg-blue-600/10 text-blue-700' : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'}`}>
               Project Ideas
             </Link>
 
@@ -128,7 +129,7 @@ const Navbar: React.FC<{
               </div>
             </Link>
             
-            <Link to="/cart" className="group relative px-4 py-2 flex items-center">
+            <Link to="/cart" data-tour="cart" className="group relative px-4 py-2 flex items-center">
               <div className="relative">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={`w-6 h-6 transition-colors ${location.pathname === '/cart' ? 'text-blue-600' : 'text-slate-600 group-hover:text-blue-600'}`}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007zM8.625 10.5a.375.375 0 11-.75 0 .375.375 0 01.75 0zm7.5 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
@@ -150,14 +151,14 @@ const Navbar: React.FC<{
             <div className="w-px h-6 bg-gray-200 mx-2"></div>
 
             {user ? (
-              <div className="flex items-center gap-3">
+              <div data-tour="account" className="flex items-center gap-3">
                 <Link to="/profile" className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-bold text-sm shadow-md hover:shadow-lg transition">
                   {user.name[0].toUpperCase()}
                 </Link>
                 <button onClick={onLogout} className="text-sm font-semibold text-gray-500 hover:text-red-500 transition">Logout</button>
               </div>
             ) : (
-              <Link to="/login" className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold transition-all shadow hover:shadow-md active:scale-95">
+              <Link to="/login" data-tour="account" className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold transition-all shadow hover:shadow-md active:scale-95">
                 Login
               </Link>
             )}
@@ -165,7 +166,7 @@ const Navbar: React.FC<{
 
           {/* Mobile Menu Button */}
           <div className="flex items-center gap-4 md:hidden">
-             <Link to="/cart" className="relative p-1">
+             <Link to="/cart" data-tour="cart" className="relative p-1">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-6 h-6 text-slate-800">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007zM8.625 10.5a.375.375 0 11-.75 0 .375.375 0 01.75 0zm7.5 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
               </svg>
@@ -243,7 +244,7 @@ const Navbar: React.FC<{
   );
 };
 
-const Footer: React.FC<{ onOpenProjectInquiry: () => void }> = ({ onOpenProjectInquiry }) => (
+const Footer: React.FC<{ onOpenProjectInquiry: () => void; onStartTour: () => void }> = ({ onOpenProjectInquiry, onStartTour }) => (
   <footer className="bg-white border-t border-gray-200 text-slate-600 py-10 mt-auto">
     <div className="max-w-[1600px] mx-auto px-4">
       <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8 text-center md:text-left">
@@ -252,7 +253,7 @@ const Footer: React.FC<{ onOpenProjectInquiry: () => void }> = ({ onOpenProjectI
              <BrandWordmark variant="light" size="sm" />
            </div>
            <p className="text-sm text-gray-500 max-w-sm mx-auto md:mx-0">
-             Empowering student innovators with high-quality components, tools, and ready-made projects. Delivered right to your hostel doorstep.
+             Empowering innovators with high-quality components, tools, and ready-made projects. Delivered right to your doorstep.
            </p>
         </div>
         <div>
@@ -277,6 +278,15 @@ const Footer: React.FC<{ onOpenProjectInquiry: () => void }> = ({ onOpenProjectI
              </li>
              <li><Link to="/ideas" className="hover:text-blue-600 transition">Project Guidance</Link></li>
              <li><Link to="/orders" className="hover:text-blue-600 transition">Track Orders</Link></li>
+             <li>
+               <button
+                 type="button"
+                 onClick={onStartTour}
+                 className="hover:text-blue-600 transition"
+               >
+                 Site Guide
+               </button>
+             </li>
           </ul>
         </div>
       </div>
@@ -424,9 +434,26 @@ const AppContent: React.FC = () => {
   const [isInquiryOpen, setIsInquiryOpen] = useState(false);
   const [contactEmail, setContactEmail] = useState(OWNER_CONTACT_EMAIL);
   const [isNavbarVisible, setIsNavbarVisible] = useState(true);
+  const [introTourOpen, setIntroTourOpen] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const isAdminView = location.pathname.startsWith('/admin');
+
+  // Auto-open the spotlight intro tour once on the user's first visit to the storefront
+  useEffect(() => {
+    if (!authReady || loadingProducts || isAdminView || location.pathname !== '/') return;
+    let seen = false;
+    try {
+      seen = Boolean(window.localStorage.getItem(INTRO_TOUR_STORAGE_KEY));
+    } catch {
+      seen = true;
+    }
+    if (seen) return;
+    const timer = window.setTimeout(() => {
+      setIntroTourOpen(true);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [authReady, loadingProducts, isAdminView, location.pathname]);
 
   // Always reveal navbar when changing routes
   useEffect(() => {
@@ -1121,7 +1148,19 @@ const AppContent: React.FC = () => {
         )}
       </main>
 
-      {!isAdminView && <Footer onOpenProjectInquiry={() => setIsInquiryOpen(true)} />}
+      {!isAdminView && (
+        <Footer
+          onOpenProjectInquiry={() => setIsInquiryOpen(true)}
+          onStartTour={() => {
+            if (location.pathname !== '/') {
+              navigate('/');
+              window.setTimeout(() => setIntroTourOpen(true), 350);
+            } else {
+              setIntroTourOpen(true);
+            }
+          }}
+        />
+      )}
 
       {!isAdminView && (
         <ProjectInquiryWidget
@@ -1132,6 +1171,13 @@ const AppContent: React.FC = () => {
           contactEmail={contactEmail}
           showLauncher={location.pathname === '/' || location.pathname === '/ideas'}
           onNotify={notify}
+        />
+      )}
+
+      {!isAdminView && (
+        <SiteIntroTour
+          open={introTourOpen}
+          onClose={() => setIntroTourOpen(false)}
         />
       )}
     </div>

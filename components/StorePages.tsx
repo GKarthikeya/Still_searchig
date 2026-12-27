@@ -21,6 +21,16 @@ import {
 } from './SeasonalButtonDecor';
 import { TwoStepConfirmButton } from './TwoStepConfirmButton';
 import { CopyButton, formatTimestamp } from './CopyButton';
+import { ElectricOrderBurst } from './ElectricOrderBurst';
+import { DeliveryAddressForm } from './DeliveryAddressForm';
+import { OrderLoadingOverlay } from './OrderLoadingOverlay';
+import {
+  formatAddressLines,
+  formatFullAddress,
+  formatCoordinates,
+  getMapsUrl,
+  hasGeoCoordinates,
+} from '../utils/formatAddress';
 
 // Icons
 const ShoppingCartIcon = () => (
@@ -645,7 +655,7 @@ export const HomePage: React.FC<{
         id="store-section"
       >
         <div className="max-w-[1600px] mx-auto px-3 sm:px-4 flex items-center gap-3 md:gap-4 justify-between">
-          <div className="relative w-full md:w-[420px] group">
+          <div data-tour="search" className="relative w-full md:w-[420px] group">
             <div className="absolute inset-y-0 left-0 pl-3.5 z-10 flex items-center pointer-events-none text-slate-600 group-focus-within:text-blue-600 transition-colors duration-150">
               <SearchIcon />
             </div>
@@ -2054,26 +2064,14 @@ export const CheckoutPage: React.FC<{
 
   const [savingAddr, setSavingAddr] = useState(false);
   const [addrError, setAddrError] = useState<string | null>(null);
+  const [navigatingToPayment, setNavigatingToPayment] = useState(false);
 
   if (cart.length === 0) return <Navigate to="/" />;
 
-  const handleSaveAddress = async (e: React.FormEvent) => {
-      e.preventDefault();
+  const handleSaveAddress = async (normalizedForm: Address) => {
       setAddrError(null);
-      const phoneCheck = validateIndianMobile(addrForm.phone);
-      if (!phoneCheck.valid) {
-          setAddrError(phoneCheck.error || 'Please enter a valid 10-digit Indian mobile number.');
-          return;
-      }
       setSavingAddr(true);
       try {
-          const normalizedForm: Address = {
-            ...addrForm,
-            fullName: addrForm.fullName.trim(),
-            hostelBlock: addrForm.hostelBlock.trim(),
-            roomNumber: addrForm.roomNumber.trim(),
-            phone: phoneCheck.normalized,
-          };
           const updatedUser = await dataService.saveUserAddress(user, normalizedForm);
           onUpdateUser(updatedUser);
           setIsEditingAddress(false);
@@ -2105,11 +2103,16 @@ export const CheckoutPage: React.FC<{
           setAddrError(phoneCheck.error || 'Please update to a valid 10-digit Indian mobile number.');
           return;
       }
-      navigate('/payment');
+      if (navigatingToPayment) return;
+      setNavigatingToPayment(true);
+      window.setTimeout(() => {
+        navigate('/payment');
+      }, 650);
   };
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 md:py-10">
+      <OrderLoadingOverlay visible={navigatingToPayment} label="Preparing payment options..." />
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">Checkout</h1>
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1 rounded-full">
@@ -2135,34 +2138,34 @@ export const CheckoutPage: React.FC<{
                </div>
                
                {(!user.address || isEditingAddress) ? (
-                   <form onSubmit={handleSaveAddress} className="animate-fade-in">
-                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                           <div className="md:col-span-2">
-                               <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Full Name</label>
-                               <input required className="input-primary" value={addrForm.fullName} onChange={e => setAddrForm({...addrForm, fullName: e.target.value})} />
-                           </div>
-                           <div>
-                               <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Hostel Block</label>
-                               <input required className="input-primary" value={addrForm.hostelBlock} onChange={e => setAddrForm({...addrForm, hostelBlock: e.target.value})} placeholder="e.g. Block A" />
-                           </div>
-                           <div>
-                               <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Room Number</label>
-                               <input required className="input-primary" value={addrForm.roomNumber} onChange={e => setAddrForm({...addrForm, roomNumber: e.target.value})} placeholder="e.g. 101" />
-                           </div>
-                           <div className="md:col-span-2">
-                               <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Indian Mobile Number</label>
-                               <input required type="tel" inputMode="tel" maxLength={18} placeholder="+91 98765 43210" className="input-primary" value={addrForm.phone} onChange={e => setAddrForm({...addrForm, phone: e.target.value})} />
-                           </div>
-                       </div>
-                       {addrError && <div className="mt-3 text-xs text-red-600 font-semibold">{addrError}</div>}
-                       <button type="submit" disabled={savingAddr} className="mt-4 bg-slate-900 text-white px-6 py-2.5 rounded-lg font-bold text-sm hover:bg-slate-800 transition shadow-sm disabled:opacity-50">{savingAddr ? 'Saving...' : 'Save & Use This Address'}</button>
-                   </form>
+                   <DeliveryAddressForm
+                     value={addrForm}
+                     onChange={setAddrForm}
+                     onSubmit={handleSaveAddress}
+                     saving={savingAddr}
+                     externalError={addrError}
+                   />
                ) : (
                    <div className="p-4 border border-slate-200 bg-slate-50 rounded-xl flex items-start justify-between gap-4">
-                       <div>
+                       <div className="min-w-0 space-y-0.5">
                          <div className="font-bold text-slate-900">{user.address.fullName}</div>
-                         <div className="text-sm text-slate-600 mt-0.5">{user.address.roomNumber}, {user.address.hostelBlock}</div>
+                         <div className="text-sm text-slate-600">{formatAddressLines(user.address)}</div>
                          <div className="text-sm text-slate-600">Phone: {user.address.phone}</div>
+                         {hasGeoCoordinates(user.address) && (
+                           <div className="text-xs text-slate-500 pt-1 flex flex-wrap items-center gap-2">
+                             <span className="font-mono">
+                               GPS: {formatCoordinates(user.address.latitude, user.address.longitude)}
+                             </span>
+                             <a
+                               href={getMapsUrl(user.address.latitude, user.address.longitude)}
+                               target="_blank"
+                               rel="noopener noreferrer"
+                               className="font-semibold text-slate-800 underline hover:text-slate-950"
+                             >
+                               Preview Map
+                             </a>
+                           </div>
+                         )}
                        </div>
                        <span className="text-[11px] font-bold text-slate-700 bg-white border border-slate-200 px-2.5 py-1 rounded-full shrink-0">Saved</span>
                    </div>
@@ -2333,6 +2336,9 @@ export const OrderPaymentPage: React.FC<{
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [utr, setUtr] = useState(order?.utrNumber || '');
   const [submitting, setSubmitting] = useState<'done' | 'cod' | null>(null);
+  const [overlayLabel, setOverlayLabel] = useState<string | null>(null);
+  const [upiStep, setUpiStep] = useState<'idle' | 'launched' | 'returned'>('idle');
+  const [qrReadyToConfirm, setQrReadyToConfirm] = useState(false);
   const completedRef = useRef(false);
 
   useEffect(() => {
@@ -2341,49 +2347,110 @@ export const OrderPaymentPage: React.FC<{
     }
   }, [order?.utrNumber, utr]);
 
+  // Detect when the user returns from their UPI app back to this page
+  useEffect(() => {
+    if (upiStep !== 'launched') return;
+    const markReturned = () => setUpiStep('returned');
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        markReturned();
+      }
+    };
+    // Small fallback timer for desktop browsers where focus doesn't change
+    const timer = window.setTimeout(markReturned, 2500);
+    window.addEventListener('focus', markReturned);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', markReturned);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [upiStep]);
+
   const toggleOption = (key: PaymentAccordionOption) => {
-    setOpenOption((prev) => (prev === key ? null : key));
+    setOpenOption((prev) => {
+      const next = prev === key ? null : key;
+      if (next !== 'upi_apps') setUpiStep('idle');
+      if (next !== 'qr') setQrReadyToConfirm(false);
+      return next;
+    });
   };
 
-  // Shared helper for UTR input + two-step submit button inside expanded UPI options
-  const renderUpiConfirmBlock = (
+  const RadioDot = ({ selected }: { selected: boolean }) => (
+    <span
+      aria-hidden="true"
+      className={`w-[18px] h-[18px] rounded-full border-2 flex items-center justify-center shrink-0 transition ${
+        selected ? 'border-slate-900 bg-white' : 'border-slate-300 bg-white'
+      }`}
+    >
+      {selected && <span className="w-2.5 h-2.5 rounded-full bg-slate-900" />}
+    </span>
+  );
+
+  const renderPostUpiVerificationStep = (
     amount: number,
     onConfirm: () => Promise<void>,
     buttonLabel: string,
-    inputId: string,
-    disabled: boolean
+    source: 'upi_apps' | 'qr',
+    disabled: boolean,
+    relaunchNote?: string
   ) => (
-    <div className="mt-3.5 pt-3.5 border-t border-slate-200/80 space-y-2.5">
-      <div>
-        <label htmlFor={inputId} className="block text-[11px] font-bold text-slate-600 uppercase tracking-wide mb-1">
-          UTR / Transaction ID (Optional)
-        </label>
-        <input
-          id={inputId}
-          type="text"
-          maxLength={64}
-          value={utr}
-          onChange={(e) => setUtr(e.target.value)}
-          placeholder="e.g. 432198765432"
-          className="input-primary font-mono bg-white text-sm py-2"
-        />
-      </div>
+    <div className="mt-3 pt-3.5 border-t border-slate-200/80 space-y-3 animate-fade-in">
+      <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5">
+        <div className="flex items-start gap-2.5">
+          <span className="w-6 h-6 rounded-full bg-slate-900 text-white flex items-center justify-center shrink-0 mt-0.5">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-3.5 h-3.5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          </span>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-slate-900">
+              {source === 'upi_apps' ? 'Returned from your UPI app?' : 'Done scanning & paying?'}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+              Once your payment of <strong className="text-slate-900">₹{amount}</strong> succeeds, tap below to send your order for quick verification.
+            </p>
+          </div>
+        </div>
 
-      <TwoStepConfirmButton
-        label={buttonLabel}
-        confirmLabel="Confirm"
-        cancelLabel="No"
-        busyLabel="Confirming..."
-        disabled={disabled}
-        wrapperClassName="flex w-full gap-2"
-        className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3 px-4 rounded-xl font-bold text-sm transition shadow-sm"
-        confirmClassName="flex-1 bg-slate-900 hover:bg-slate-800 text-white py-3 px-4 rounded-xl font-bold text-sm transition shadow-sm"
-        cancelClassName="px-5 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm transition"
-        onConfirm={onConfirm}
-      />
-      <p className="text-[11px] text-slate-500">
-        Tap twice to confirm ₹{amount}. Order is saved immediately while admin verifies your payment.
-      </p>
+        <TwoStepConfirmButton
+          label={buttonLabel}
+          confirmLabel="Confirm"
+          cancelLabel="No"
+          busyLabel="Confirming..."
+          disabled={disabled}
+          wrapperClassName="flex w-full gap-2"
+          className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3 px-4 rounded-xl font-bold text-sm transition shadow-sm"
+          confirmClassName="flex-1 bg-slate-900 hover:bg-slate-800 text-white py-3 px-4 rounded-xl font-bold text-sm transition shadow-sm"
+          cancelClassName="px-5 py-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-sm transition"
+          onConfirm={onConfirm}
+        />
+
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          {source === 'upi_apps' && relaunchNote ? (
+            <button
+              type="button"
+              onClick={() => setUpiStep('idle')}
+              className="text-xs font-semibold text-slate-700 underline hover:text-slate-950"
+            >
+              Pay again with UPI
+            </button>
+          ) : (
+            <span className="text-[11px] text-slate-500">Tap twice to confirm securely.</span>
+          )}
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              if (source === 'upi_apps') setUpiStep('idle');
+              else setQrReadyToConfirm(false);
+            }}
+            className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold transition disabled:opacity-50"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
     </div>
   );
 
@@ -2417,13 +2484,19 @@ export const OrderPaymentPage: React.FC<{
       }
       if (!onCompleteCheckout || submitting) return;
       setSubmitting(action);
+      setOverlayLabel(
+        paymentMethod === 'COD' ? 'Placing your order...' : 'Confirming payment & placing order...'
+      );
       try {
         completedRef.current = true;
-        const created = await onCompleteCheckout({
-          paymentMethod,
-          paymentStatus,
-          utrNumber: paymentMethod === 'ONLINE' ? utr.trim() || undefined : undefined,
-        });
+        const [created] = await Promise.all([
+          onCompleteCheckout({
+            paymentMethod,
+            paymentStatus,
+            utrNumber: paymentMethod === 'ONLINE' ? utr.trim() || undefined : undefined,
+          }),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+        ]);
         if (!created) {
           completedRef.current = false;
         }
@@ -2436,11 +2509,13 @@ export const OrderPaymentPage: React.FC<{
         );
       } finally {
         setSubmitting(null);
+        setOverlayLabel(null);
       }
     };
 
     return (
       <div className="max-w-5xl mx-auto px-4 py-4 md:py-8">
+        <OrderLoadingOverlay visible={Boolean(overlayLabel)} label={overlayLabel || undefined} />
         <div className="flex items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <Link
@@ -2470,9 +2545,9 @@ export const OrderPaymentPage: React.FC<{
         <CheckoutSteps step={2} />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-6">
-          {/* Payment accordion stack — right under fingertips, zero upward scrolling */}
-          <div className="lg:col-span-2 space-y-2.5">
-            {/* 1. UPI Apps */}
+          {/* Payment radio stack — right under fingertips, zero upward scrolling */}
+          <div className="lg:col-span-2 space-y-2.5" role="radiogroup" aria-label="Payment method">
+            {/* UPI Apps */}
             <div
               className={`bg-white rounded-xl border transition overflow-hidden ${
                 openOption === 'upi_apps' ? 'border-slate-900 shadow-sm' : 'border-slate-200 hover:border-slate-300'
@@ -2480,51 +2555,85 @@ export const OrderPaymentPage: React.FC<{
             >
               <button
                 type="button"
+                role="radio"
+                aria-checked={openOption === 'upi_apps'}
                 aria-expanded={openOption === 'upi_apps'}
                 onClick={() => toggleOption('upi_apps')}
                 className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left"
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-900 text-sm sm:text-base">1. UPI Apps</span>
-                    <span className="text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
-                      Fastest
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 mt-0.5 truncate">
-                    Google Pay, PhonePe, Paytm, BHIM
-                  </p>
-                </div>
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="text-right">
-                    <div className="font-extrabold text-slate-900 text-sm">₹{onlineTotal}</div>
-                    <div className="text-[10px] text-slate-500">
-                      {onlineFee === 0 ? 'No fee' : onlineFee > 0 ? `+₹${onlineFee}` : `-₹${Math.abs(onlineFee)}`}
+                <div className="flex items-center gap-3 min-w-0">
+                  <RadioDot selected={openOption === 'upi_apps'} />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900 text-sm sm:text-base">UPI Apps</span>
+                      <span className="text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
+                        Fastest
+                      </span>
                     </div>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      Open any installed UPI app to pay
+                    </p>
                   </div>
-                  <AccordionChevron open={openOption === 'upi_apps'} />
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-extrabold text-slate-900 text-sm">₹{onlineTotal}</div>
+                  <div className="text-[10px] text-slate-500">
+                    {onlineFee === 0 ? 'No fee' : onlineFee > 0 ? `+₹${onlineFee}` : `-₹${Math.abs(onlineFee)}`}
+                  </div>
                 </div>
               </button>
 
               {openOption === 'upi_apps' && (
                 <div className="px-4 pb-4 border-t border-slate-100 bg-slate-50/50 animate-fade-in">
-                  <UpiPaymentCard
-                    mode="apps"
-                    amount={onlineTotal}
-                    note={`Still Searching Order (${itemCount} items)`}
-                  />
-                  {renderUpiConfirmBlock(
-                    onlineTotal,
-                    () => handleFinalizeCheckout('done', 'ONLINE', 'PENDING_VERIFICATION'),
-                    `Payment Done — Confirm ₹${onlineTotal}`,
-                    'checkout-utr-apps',
-                    submitting !== null
+                  {upiStep === 'idle' && (
+                    <UpiPaymentCard
+                      mode="apps"
+                      amount={onlineTotal}
+                      note={`Still Searching Order (${itemCount} items)`}
+                      onLaunchUpi={() => setUpiStep('launched')}
+                    />
                   )}
+
+                  {upiStep === 'launched' && (
+                    <div className="pt-4 pb-1 flex flex-col items-center text-center gap-2.5">
+                      <div className="w-7 h-7 rounded-full border-2 border-slate-200 border-t-slate-900 animate-spin" />
+                      <div className="text-sm font-bold text-slate-900">Opening your UPI app...</div>
+                      <p className="text-xs text-slate-500 max-w-xs">
+                        Complete the payment of ₹{onlineTotal} in your app, then return here to confirm your order.
+                      </p>
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setUpiStep('returned')}
+                          className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
+                        >
+                          Next — Verify Payment
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUpiStep('idle')}
+                          className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold transition"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {upiStep === 'returned' &&
+                    renderPostUpiVerificationStep(
+                      onlineTotal,
+                      () => handleFinalizeCheckout('done', 'ONLINE', 'PENDING_VERIFICATION'),
+                      `Confirm Payment & Place Order · ₹${onlineTotal}`,
+                      'upi_apps',
+                      submitting !== null,
+                      `Still Searching Order (${itemCount} items)`
+                    )}
                 </div>
               )}
             </div>
 
-            {/* 2. QR Code */}
+            {/* QR Code */}
             <div
               className={`bg-white rounded-xl border transition overflow-hidden ${
                 openOption === 'qr' ? 'border-slate-900 shadow-sm' : 'border-slate-200 hover:border-slate-300'
@@ -2532,24 +2641,26 @@ export const OrderPaymentPage: React.FC<{
             >
               <button
                 type="button"
+                role="radio"
+                aria-checked={openOption === 'qr'}
                 aria-expanded={openOption === 'qr'}
                 onClick={() => toggleOption('qr')}
                 className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left"
               >
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900 text-sm sm:text-base">2. QR Code</div>
-                  <p className="text-xs text-slate-500 mt-0.5 truncate">
-                    Scan &amp; pay exact amount with any UPI app
-                  </p>
-                </div>
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="text-right">
-                    <div className="font-extrabold text-slate-900 text-sm">₹{onlineTotal}</div>
-                    <div className="text-[10px] text-slate-500">
-                      {onlineFee === 0 ? 'No fee' : onlineFee > 0 ? `+₹${onlineFee}` : `-₹${Math.abs(onlineFee)}`}
-                    </div>
+                <div className="flex items-center gap-3 min-w-0">
+                  <RadioDot selected={openOption === 'qr'} />
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 text-sm sm:text-base">QR Code</div>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      Scan &amp; pay exact amount with any UPI app
+                    </p>
                   </div>
-                  <AccordionChevron open={openOption === 'qr'} />
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-extrabold text-slate-900 text-sm">₹{onlineTotal}</div>
+                  <div className="text-[10px] text-slate-500">
+                    {onlineFee === 0 ? 'No fee' : onlineFee > 0 ? `+₹${onlineFee}` : `-₹${Math.abs(onlineFee)}`}
+                  </div>
                 </div>
               </button>
 
@@ -2559,19 +2670,33 @@ export const OrderPaymentPage: React.FC<{
                     mode="qr"
                     amount={onlineTotal}
                     note={`Still Searching Order (${itemCount} items)`}
+                    onSaveQr={() => setQrReadyToConfirm(true)}
                   />
-                  {renderUpiConfirmBlock(
-                    onlineTotal,
-                    () => handleFinalizeCheckout('done', 'ONLINE', 'PENDING_VERIFICATION'),
-                    `Payment Done — Confirm ₹${onlineTotal}`,
-                    'checkout-utr-qr',
-                    submitting !== null
+                  {!qrReadyToConfirm ? (
+                    <div className="mt-3 pt-3 border-t border-slate-200/80 flex items-center justify-between gap-3">
+                      <span className="text-xs text-slate-500">Scanned &amp; paid using another phone?</span>
+                      <button
+                        type="button"
+                        onClick={() => setQrReadyToConfirm(true)}
+                        className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition shrink-0"
+                      >
+                        Next Step
+                      </button>
+                    </div>
+                  ) : (
+                    renderPostUpiVerificationStep(
+                      onlineTotal,
+                      () => handleFinalizeCheckout('done', 'ONLINE', 'PENDING_VERIFICATION'),
+                      `Confirm Payment & Place Order · ₹${onlineTotal}`,
+                      'qr',
+                      submitting !== null
+                    )
                   )}
                 </div>
               )}
             </div>
 
-            {/* 3. Cash on Delivery */}
+            {/* Cash on Delivery */}
             <div
               className={`bg-white rounded-xl border transition overflow-hidden ${
                 openOption === 'cod' ? 'border-slate-900 shadow-sm' : 'border-slate-200 hover:border-slate-300'
@@ -2579,24 +2704,26 @@ export const OrderPaymentPage: React.FC<{
             >
               <button
                 type="button"
+                role="radio"
+                aria-checked={openOption === 'cod'}
                 aria-expanded={openOption === 'cod'}
                 onClick={() => toggleOption('cod')}
                 className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left"
               >
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900 text-sm sm:text-base">3. Cash on Delivery</div>
-                  <p className="text-xs text-slate-500 mt-0.5 truncate">
-                    Pay cash when delivered to your room
-                  </p>
-                </div>
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="text-right">
-                    <div className="font-extrabold text-slate-900 text-sm">₹{codTotal}</div>
-                    <div className="text-[10px] text-slate-500">
-                      {codFee === 0 ? 'No fee' : `+₹${codFee}`}
-                    </div>
+                <div className="flex items-center gap-3 min-w-0">
+                  <RadioDot selected={openOption === 'cod'} />
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 text-sm sm:text-base">Cash on Delivery</div>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      Pay cash at the time of delivery
+                    </p>
                   </div>
-                  <AccordionChevron open={openOption === 'cod'} />
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-extrabold text-slate-900 text-sm">₹{codTotal}</div>
+                  <div className="text-[10px] text-slate-500">
+                    {codFee === 0 ? 'No fee' : `+₹${codFee}`}
+                  </div>
                 </div>
               </button>
 
@@ -2614,7 +2741,7 @@ export const OrderPaymentPage: React.FC<{
                     wrapperClassName="flex w-full gap-2"
                     className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3 px-4 rounded-xl font-bold text-sm transition shadow-sm"
                     confirmClassName="flex-1 bg-slate-900 hover:bg-slate-800 text-white py-3 px-4 rounded-xl font-bold text-sm transition shadow-sm"
-                    cancelClassName="px-5 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm transition"
+                    cancelClassName="px-5 py-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-sm transition"
                     onConfirm={() => handleFinalizeCheckout('cod', 'COD', 'COD_PENDING')}
                   />
                 </div>
@@ -2623,7 +2750,7 @@ export const OrderPaymentPage: React.FC<{
 
             {!openOption && (
               <p className="text-xs text-slate-500 text-center pt-1">
-                Tap an option above to expand and complete your order.
+                Select a payment option above to continue.
               </p>
             )}
           </div>
@@ -2655,7 +2782,7 @@ export const OrderPaymentPage: React.FC<{
                       <Link to="/checkout" className="font-bold text-slate-900 underline">Change</Link>
                     </div>
                     <div className="font-bold text-slate-900">{user.address.fullName}</div>
-                    <div className="text-slate-600">{user.address.roomNumber}, {user.address.hostelBlock}</div>
+                    <div className="text-slate-600">{formatAddressLines(user.address)}</div>
                     <div className="flex items-center justify-between gap-2 mt-1">
                       <span className="text-slate-600 font-mono">{user.address.phone}</span>
                       <CopyButton value={user.address.phone} title="Copy phone" compact />
@@ -2728,8 +2855,12 @@ export const OrderPaymentPage: React.FC<{
       return;
     }
     setSubmitting('done');
+    setOverlayLabel('Submitting payment details...');
     try {
-      await onSubmitPayment(order.id, utr.trim() || undefined);
+      await Promise.all([
+        onSubmitPayment(order.id, utr.trim() || undefined),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1100)),
+      ]);
       navigate(`/order-confirmation/${order.id}`);
     } catch (err) {
       console.error(err);
@@ -2739,11 +2870,13 @@ export const OrderPaymentPage: React.FC<{
       );
     } finally {
       setSubmitting(null);
+      setOverlayLabel(null);
     }
   };
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-4 md:py-8">
+      <OrderLoadingOverlay visible={Boolean(overlayLabel)} label={overlayLabel || undefined} />
       <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -2852,11 +2985,11 @@ export const OrderPaymentPage: React.FC<{
           <div className="lg:col-span-2 space-y-2.5">
             {effectiveStatus === 'REJECTED' && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-800">
-                <strong className="font-bold">Previous payment could not be verified.</strong> Please pay via an option below and submit your UTR / Transaction ID.
+                <strong className="font-bold">Previous payment could not be verified.</strong> Please pay via an option below and confirm once paid.
               </div>
             )}
 
-            {/* 1. UPI Apps */}
+            {/* UPI Apps */}
             <div
               className={`bg-white rounded-xl border transition overflow-hidden ${
                 openOption === 'upi_apps' ? 'border-slate-900 shadow-sm' : 'border-slate-200 hover:border-slate-300'
@@ -2864,39 +2997,73 @@ export const OrderPaymentPage: React.FC<{
             >
               <button
                 type="button"
+                role="radio"
+                aria-checked={openOption === 'upi_apps'}
                 aria-expanded={openOption === 'upi_apps'}
                 onClick={() => toggleOption('upi_apps')}
                 className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left"
               >
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900 text-sm sm:text-base">1. UPI Apps</div>
-                  <p className="text-xs text-slate-500 mt-0.5 truncate">Google Pay, PhonePe, Paytm, BHIM</p>
+                <div className="flex items-center gap-3 min-w-0">
+                  <RadioDot selected={openOption === 'upi_apps'} />
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 text-sm sm:text-base">UPI Apps</div>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">Open any installed UPI app to pay</p>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <span className="font-extrabold text-slate-900 text-sm">₹{order.totalAmount}</span>
-                  <AccordionChevron open={openOption === 'upi_apps'} />
-                </div>
+                <span className="font-extrabold text-slate-900 text-sm shrink-0">₹{order.totalAmount}</span>
               </button>
 
               {openOption === 'upi_apps' && (
                 <div className="px-4 pb-4 border-t border-slate-100 bg-slate-50/50 animate-fade-in">
-                  <UpiPaymentCard
-                    mode="apps"
-                    amount={order.totalAmount}
-                    note={`Order #${order.id.slice(-6).toUpperCase()}`}
-                  />
-                  {renderUpiConfirmBlock(
-                    order.totalAmount,
-                    handlePaymentDone,
-                    'Payment Done — Submit for Verification',
-                    'payment-utr-apps',
-                    submitting !== null || !canSubmit
+                  {upiStep === 'idle' && (
+                    <UpiPaymentCard
+                      mode="apps"
+                      amount={order.totalAmount}
+                      note={`Order #${order.id.slice(-6).toUpperCase()}`}
+                      onLaunchUpi={() => setUpiStep('launched')}
+                    />
                   )}
+
+                  {upiStep === 'launched' && (
+                    <div className="pt-4 pb-1 flex flex-col items-center text-center gap-2.5">
+                      <div className="w-7 h-7 rounded-full border-2 border-slate-200 border-t-slate-900 animate-spin" />
+                      <div className="text-sm font-bold text-slate-900">Opening your UPI app...</div>
+                      <p className="text-xs text-slate-500 max-w-xs">
+                        Complete the payment of ₹{order.totalAmount} in your app, then return here to submit for verification.
+                      </p>
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setUpiStep('returned')}
+                          className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
+                        >
+                          Next — Verify Payment
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUpiStep('idle')}
+                          className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold transition"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {upiStep === 'returned' &&
+                    renderPostUpiVerificationStep(
+                      order.totalAmount,
+                      handlePaymentDone,
+                      'Confirm Payment & Submit',
+                      'upi_apps',
+                      submitting !== null || !canSubmit,
+                      `Order #${order.id.slice(-6).toUpperCase()}`
+                    )}
                 </div>
               )}
             </div>
 
-            {/* 2. QR Code */}
+            {/* QR Code */}
             <div
               className={`bg-white rounded-xl border transition overflow-hidden ${
                 openOption === 'qr' ? 'border-slate-900 shadow-sm' : 'border-slate-200 hover:border-slate-300'
@@ -2904,18 +3071,20 @@ export const OrderPaymentPage: React.FC<{
             >
               <button
                 type="button"
+                role="radio"
+                aria-checked={openOption === 'qr'}
                 aria-expanded={openOption === 'qr'}
                 onClick={() => toggleOption('qr')}
                 className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left"
               >
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900 text-sm sm:text-base">2. QR Code</div>
-                  <p className="text-xs text-slate-500 mt-0.5 truncate">Scan &amp; pay exact amount with any UPI app</p>
+                <div className="flex items-center gap-3 min-w-0">
+                  <RadioDot selected={openOption === 'qr'} />
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 text-sm sm:text-base">QR Code</div>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">Scan &amp; pay exact amount with any UPI app</p>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <span className="font-extrabold text-slate-900 text-sm">₹{order.totalAmount}</span>
-                  <AccordionChevron open={openOption === 'qr'} />
-                </div>
+                <span className="font-extrabold text-slate-900 text-sm shrink-0">₹{order.totalAmount}</span>
               </button>
 
               {openOption === 'qr' && (
@@ -2924,13 +3093,27 @@ export const OrderPaymentPage: React.FC<{
                     mode="qr"
                     amount={order.totalAmount}
                     note={`Order #${order.id.slice(-6).toUpperCase()}`}
+                    onSaveQr={() => setQrReadyToConfirm(true)}
                   />
-                  {renderUpiConfirmBlock(
-                    order.totalAmount,
-                    handlePaymentDone,
-                    'Payment Done — Submit for Verification',
-                    'payment-utr-qr',
-                    submitting !== null || !canSubmit
+                  {!qrReadyToConfirm ? (
+                    <div className="mt-3 pt-3 border-t border-slate-200/80 flex items-center justify-between gap-3">
+                      <span className="text-xs text-slate-500">Scanned &amp; paid using another phone?</span>
+                      <button
+                        type="button"
+                        onClick={() => setQrReadyToConfirm(true)}
+                        className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition shrink-0"
+                      >
+                        Next Step
+                      </button>
+                    </div>
+                  ) : (
+                    renderPostUpiVerificationStep(
+                      order.totalAmount,
+                      handlePaymentDone,
+                      'Confirm Payment & Submit',
+                      'qr',
+                      submitting !== null || !canSubmit
+                    )
                   )}
                 </div>
               )}
@@ -2938,7 +3121,7 @@ export const OrderPaymentPage: React.FC<{
 
             {!openOption && (
               <p className="text-xs text-slate-500 text-center pt-1">
-                Tap an option above to expand and complete your payment.
+                Select a payment option above to continue.
               </p>
             )}
           </div>
@@ -2981,6 +3164,8 @@ export const OrderPaymentPage: React.FC<{
 export const OrderSuccessPage: React.FC<{ orders?: Order[] }> = ({ orders = [] }) => {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const badgeRef = useRef<HTMLButtonElement | null>(null);
+    const [surgeKey, setSurgeKey] = useState(0);
     const order = orders.find((o) => o.id === id);
     const effectivePaymentStatus = order ? getEffectivePaymentStatus(order) : undefined;
     const needsPayment =
@@ -2990,13 +3175,73 @@ export const OrderSuccessPage: React.FC<{ orders?: Order[] }> = ({ orders = [] }
       (effectivePaymentStatus === 'AWAITING_PAYMENT' || effectivePaymentStatus === 'REJECTED');
 
     return (
-        <div className="fixed inset-0 bg-gray-50 z-[100] flex flex-col items-center justify-center p-6 text-center animate-fade-in overflow-y-auto">
-            <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm p-7 sm:p-8">
-                {/* Main Icon */}
-                <div className="w-16 h-16 bg-slate-900 rounded-full flex items-center justify-center mx-auto mb-5 shadow-sm">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="w-8 h-8 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
+        <div className="fixed inset-0 bg-slate-50 z-[100] flex flex-col items-center justify-center p-6 text-center overflow-y-auto">
+            {/* Full-screen crackling electric arc & PCB circuit burst behind the card */}
+            <ElectricOrderBurst triggerKey={surgeKey} anchorRef={badgeRef} />
+
+            <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/5 p-7 sm:p-8 animate-electric-card">
+                {/* Animated electric current racing around the card perimeter */}
+                <svg
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
+                >
+                  <rect
+                    x="0"
+                    y="0"
+                    width="100%"
+                    height="100%"
+                    rx="16"
+                    ry="16"
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth="2.2"
+                    pathLength={100}
+                    strokeDasharray="16 84"
+                    strokeLinecap="round"
+                    className="animate-card-current opacity-90"
+                  />
+                  <rect
+                    x="0"
+                    y="0"
+                    width="100%"
+                    height="100%"
+                    rx="16"
+                    ry="16"
+                    fill="none"
+                    stroke="#0f172a"
+                    strokeWidth="1.6"
+                    pathLength={100}
+                    strokeDasharray="10 90"
+                    strokeLinecap="round"
+                    className="animate-card-current-alt opacity-60"
+                  />
+                </svg>
+
+                {/* Main Icon — tap to replay the electric surge */}
+                <div className="relative w-16 h-16 mx-auto mb-5 flex items-center justify-center">
+                    <span
+                      key={`ring-a-${surgeKey}`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-full border-2 border-blue-600/70 animate-electric-ring"
+                    />
+                    <span
+                      key={`ring-b-${surgeKey}`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-full border border-slate-900/50 animate-electric-ring-delay"
+                    />
+                    <button
+                      ref={badgeRef}
+                      key={`badge-${surgeKey}`}
+                      type="button"
+                      onClick={() => setSurgeKey((k) => k + 1)}
+                      title="Tap to replay electric pulse"
+                      aria-label="Order placed checkmark — tap to replay animation"
+                      className="relative w-16 h-16 bg-slate-900 rounded-full flex items-center justify-center animate-electric-pop animate-electric-halo cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                    >
+                        <svg xmlns="http://www.w3.org/2000/svg" className="w-8 h-8 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.8}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" className="animate-check-draw" />
+                        </svg>
+                    </button>
                 </div>
 
                 {/* Content */}
@@ -3127,11 +3372,7 @@ export const OrderDetailPage: React.FC<{
 
     if (!order) return <div className="p-10 text-center">Order not found.</div>;
 
-    const formatAddress = (addr: Address | string) => {
-      if (typeof addr === 'string') return addr;
-      if (!addr) return 'N/A';
-      return `${addr.fullName}, ${addr.roomNumber}, ${addr.hostelBlock}\nPhone: ${addr.phone}`;
-    };
+    const formatAddress = (addr: Address | string) => formatFullAddress(addr, true);
 
     const trackMessage = encodeURIComponent(`Hi, I would like to track my order #${order.id}.`);
     const trackUrl = `https://wa.me/${adminPhone.replace(/\D/g, '')}?text=${trackMessage}`;
@@ -3209,7 +3450,7 @@ export const OrderDetailPage: React.FC<{
                            </svg>
                         </div>
                         <h3 className="text-xl font-bold text-slate-900 mb-2">Order Delivered Successfully</h3>
-                        <p className="text-slate-600 mb-6 text-sm">Share your experience and upload photos of your product for other students.</p>
+                        <p className="text-slate-600 mb-6 text-sm">Share your experience and upload photos of your product for other buyers.</p>
                         {order.items.length > 0 && (
                           <button 
                               type="button"
@@ -3271,8 +3512,23 @@ export const OrderDetailPage: React.FC<{
                     <div className="space-y-6">
                         <div>
                             <h3 className="text-sm font-bold text-gray-500 uppercase mb-3">Delivery Address</h3>
-                            <div className="text-sm text-gray-700 bg-gray-50 p-4 rounded-xl border border-gray-100 whitespace-pre-line leading-relaxed">
-                                {formatAddress(order.deliveryAddress)}
+                            <div className="text-sm text-gray-700 bg-gray-50 p-4 rounded-xl border border-gray-100 whitespace-pre-line leading-relaxed space-y-2">
+                                <div>{formatAddress(order.deliveryAddress)}</div>
+                                {hasGeoCoordinates(order.deliveryAddress) && (
+                                  <div className="pt-2 border-t border-gray-200 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                    <span className="font-mono">
+                                      GPS: {formatCoordinates(order.deliveryAddress.latitude, order.deliveryAddress.longitude)}
+                                    </span>
+                                    <a
+                                      href={getMapsUrl(order.deliveryAddress.latitude, order.deliveryAddress.longitude)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="font-semibold text-slate-900 underline hover:text-slate-700"
+                                    >
+                                      View Map
+                                    </a>
+                                  </div>
+                                )}
                             </div>
                         </div>
 
@@ -3678,6 +3934,12 @@ export const ProfilePage: React.FC<{ user: User, onUpdate: (u: User) => void }> 
         fullName: user.address?.fullName || user.name,
         hostelBlock: user.address?.hostelBlock || user.hostelBlock || '',
         roomNumber: user.address?.roomNumber || '',
+        landmark: user.address?.landmark,
+        city: user.address?.city,
+        pincode: user.address?.pincode,
+        latitude: user.address?.latitude,
+        longitude: user.address?.longitude,
+        locationText: user.address?.locationText,
         phone: user.address?.phone || user.phone || ''
     });
 
@@ -3689,26 +3951,20 @@ export const ProfilePage: React.FC<{ user: User, onUpdate: (u: User) => void }> 
             fullName: user.address?.fullName || user.name,
             hostelBlock: user.address?.hostelBlock || user.hostelBlock || '',
             roomNumber: user.address?.roomNumber || '',
+            landmark: user.address?.landmark,
+            city: user.address?.city,
+            pincode: user.address?.pincode,
+            latitude: user.address?.latitude,
+            longitude: user.address?.longitude,
+            locationText: user.address?.locationText,
             phone: user.address?.phone || user.phone || ''
         });
     }, [user]);
 
-    const handleSave = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleSave = async (normalizedForm: Address) => {
         setSaveError(null);
-        const phoneCheck = validateIndianMobile(formData.phone);
-        if (!phoneCheck.valid) {
-            setSaveError(phoneCheck.error || 'Please enter a valid 10-digit Indian mobile number.');
-            return;
-        }
         setSaving(true);
         try {
-            const normalizedForm: Address = {
-                fullName: formData.fullName.trim(),
-                hostelBlock: formData.hostelBlock.trim(),
-                roomNumber: formData.roomNumber.trim(),
-                phone: phoneCheck.normalized,
-            };
             const updatedUser = await dataService.saveUserAddress(user, normalizedForm);
             onUpdate(updatedUser);
             setIsEditing(false);
@@ -3748,41 +4004,25 @@ export const ProfilePage: React.FC<{ user: User, onUpdate: (u: User) => void }> 
                             <h3 className="font-bold text-lg text-gray-800">Delivery Information</h3>
                             <button 
                                 onClick={() => setIsEditing(!isEditing)} 
-                                className="text-blue-600 hover:text-blue-700 text-sm font-bold bg-blue-50 hover:bg-blue-100 px-4 py-2 rounded-lg transition"
+                                className={`text-sm font-bold px-4 py-2 rounded-lg transition ${
+                                  isEditing
+                                    ? 'text-red-700 bg-red-50 hover:bg-red-100 border border-red-200'
+                                    : 'text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100'
+                                }`}
                             >
                                 {isEditing ? 'Cancel Edit' : 'Edit Details'}
                             </button>
                         </div>
 
                         {isEditing ? (
-                            <form onSubmit={handleSave} className="space-y-5 animate-fade-in">
-                                <div>
-                                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Full Name</label>
-                                    <input required className="input-primary w-full" value={formData.fullName} onChange={e => setFormData({...formData, fullName: e.target.value})} />
-                                </div>
-                                <div className="grid grid-cols-2 gap-4">
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Hostel Block</label>
-                                        <input required className="input-primary w-full" value={formData.hostelBlock} onChange={e => setFormData({...formData, hostelBlock: e.target.value})} placeholder="e.g. Block A" />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Room No.</label>
-                                        <input required className="input-primary w-full" value={formData.roomNumber} onChange={e => setFormData({...formData, roomNumber: e.target.value})} placeholder="e.g. 101" />
-                                    </div>
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Indian Mobile Number</label>
-                                    <input required type="tel" inputMode="tel" maxLength={18} placeholder="+91 98765 43210" className="input-primary w-full" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} />
-                                </div>
-                                {saveError && (
-                                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
-                                    {saveError}
-                                  </div>
-                                )}
-                                <button type="submit" disabled={saving} className="w-full bg-slate-900 text-white font-bold py-3 rounded-xl hover:bg-slate-800 transition shadow-lg mt-2 disabled:opacity-50">
-                                    {saving ? 'Saving...' : 'Save Changes'}
-                                </button>
-                            </form>
+                            <DeliveryAddressForm
+                              value={formData}
+                              onChange={setFormData}
+                              onSubmit={handleSave}
+                              submitLabel="Save Changes"
+                              saving={saving}
+                              externalError={saveError}
+                            />
                         ) : (
                             <div className="space-y-4">
                                 {user.address ? (
@@ -3793,8 +4033,23 @@ export const ProfilePage: React.FC<{ user: User, onUpdate: (u: User) => void }> 
                                             </div>
                                             <div>
                                                 <div className="text-xs font-bold text-gray-500 uppercase mb-0.5">Address</div>
-                                                <div className="text-gray-900 font-medium">{user.address.roomNumber}, {user.address.hostelBlock}</div>
+                                                <div className="text-gray-900 font-medium">{formatAddressLines(user.address)}</div>
                                                 <div className="text-gray-600 text-sm">{user.address.fullName}</div>
+                                                {hasGeoCoordinates(user.address) && (
+                                                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                                    <span className="font-mono">
+                                                      GPS: {formatCoordinates(user.address.latitude, user.address.longitude)}
+                                                    </span>
+                                                    <a
+                                                      href={getMapsUrl(user.address.latitude, user.address.longitude)}
+                                                      target="_blank"
+                                                      rel="noopener noreferrer"
+                                                      className="font-semibold text-slate-900 underline hover:text-slate-700"
+                                                    >
+                                                      View Map
+                                                    </a>
+                                                  </div>
+                                                )}
                                             </div>
                                         </div>
                                         <div className="flex items-start gap-3">

@@ -44,11 +44,17 @@ service cloud.firestore {
     function isValidAddress(addr) {
       return addr is map
         && addr.keys().hasAll(['fullName', 'hostelBlock', 'roomNumber', 'phone'])
-        && addr.keys().hasOnly(['fullName', 'hostelBlock', 'roomNumber', 'phone'])
+        && addr.keys().hasOnly(['fullName', 'hostelBlock', 'roomNumber', 'phone', 'landmark', 'city', 'pincode', 'latitude', 'longitude', 'locationText'])
         && addr.fullName is string && addr.fullName.size() >= 1 && addr.fullName.size() <= 120
-        && addr.hostelBlock is string && addr.hostelBlock.size() >= 1 && addr.hostelBlock.size() <= 100
-        && addr.roomNumber is string && addr.roomNumber.size() >= 1 && addr.roomNumber.size() <= 40
-        && addr.phone is string && addr.phone.size() >= 1 && addr.phone.size() <= 30;
+        && addr.hostelBlock is string && addr.hostelBlock.size() >= 1 && addr.hostelBlock.size() <= 160
+        && addr.roomNumber is string && addr.roomNumber.size() >= 1 && addr.roomNumber.size() <= 80
+        && addr.phone is string && addr.phone.size() >= 1 && addr.phone.size() <= 30
+        && (!('landmark' in addr) || (addr.landmark is string && addr.landmark.size() <= 120))
+        && (!('city' in addr) || (addr.city is string && addr.city.size() <= 80))
+        && (!('pincode' in addr) || (addr.pincode is string && addr.pincode.size() <= 12))
+        && (!('latitude' in addr) || (addr.latitude is number && addr.latitude >= -90 && addr.latitude <= 90))
+        && (!('longitude' in addr) || (addr.longitude is number && addr.longitude >= -180 && addr.longitude <= 180))
+        && (!('locationText' in addr) || (addr.locationText is string && addr.locationText.size() <= 240));
     }
 
     function isValidUser(data) {
@@ -59,7 +65,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && data.role in ['user', 'admin']
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
-        && (!('hostelBlock' in data) || (data.hostelBlock is string && data.hostelBlock.size() <= 100))
+        && (!('hostelBlock' in data) || (data.hostelBlock is string && data.hostelBlock.size() <= 160))
         && (!('address' in data) || isValidAddress(data.address))
         && (!('wishlist' in data) || (
           data.wishlist is list

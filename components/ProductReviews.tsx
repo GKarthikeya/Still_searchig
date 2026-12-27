@@ -51,12 +51,7 @@ export const RealStarRating: React.FC<{
   const iconClass = size === 'lg' ? 'w-5 h-5' : size === 'md' ? 'w-4 h-4' : 'w-3.5 h-3.5';
 
   if (count <= 0) {
-    if (!showEmptyLabel) return null;
-    return (
-      <div className="flex items-center gap-1 text-slate-400 text-xs mb-1 min-h-[16px]">
-        <span>No reviews yet</span>
-      </div>
-    );
+    return null;
   }
 
   const clamped = Math.max(0, Math.min(5, rating));
@@ -683,6 +678,52 @@ export const ProductReviewsSection: React.FC<{
       setDeletingId(null);
     }
   };
+
+  // Never display an empty review section or 0% bars before the 1st review exists
+  if (loading) {
+    return null;
+  }
+
+  if (!loadError && reviews.length === 0) {
+    const canWriteFirstReview = Boolean(user && (verifiedOrderId || userReview));
+    if (!canWriteFirstReview) {
+      return null;
+    }
+    return (
+      <section id="customer-reviews" className="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 sm:p-6 mb-12 scroll-mt-24">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Share your feedback</h2>
+            <p className="text-sm text-slate-600 mt-0.5">
+              Your order is delivered. Rate this product and upload photos for fellow buyers.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleOpenComposer}
+            className="px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold shadow-sm transition shrink-0"
+          >
+            Write a Review
+          </button>
+        </div>
+
+        {user && (verifiedOrderId || userReview) && (
+          <ReviewComposerModal
+            isOpen={isComposerOpen}
+            product={{ id: product.id, name: product.name, image: product.images[0] }}
+            orderId={userReview?.orderId || verifiedOrderId || ''}
+            user={user}
+            existingReview={userReview}
+            onClose={() => setIsComposerOpen(false)}
+            onSaved={(saved) => {
+              onReviewSaved(saved);
+              onNotify?.('Thank you! Your verified review is now live.', 'success');
+            }}
+          />
+        )}
+      </section>
+    );
+  }
 
   return (
     <section id="customer-reviews" className="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 sm:p-8 mb-12 scroll-mt-24">

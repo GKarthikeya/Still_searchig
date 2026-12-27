@@ -36,8 +36,8 @@
         },
         "hostelBlock": {
           "type": "string",
-          "description": "Optional default hostel block.",
-          "maxLength": 100
+          "description": "Default street address / area (legacy key kept for compatibility).",
+          "maxLength": 160
         },
         "address": {
           "type": "object",
@@ -222,7 +222,7 @@
         },
         "deliveryAddress": {
           "type": "object",
-          "description": "Delivery address map with fullName, hostelBlock, roomNumber, and phone."
+          "description": "Delivery address map with fullName, hostelBlock (street/area), roomNumber (house/flat/door), phone, and optional landmark, city, pincode, latitude, longitude, locationText."
         },
         "contactNumber": {
           "type": "string",

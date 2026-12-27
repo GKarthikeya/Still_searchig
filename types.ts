@@ -32,9 +32,15 @@ export interface OrderItem {
 
 export interface Address {
   fullName: string;
-  hostelBlock: string; // Line 1
-  roomNumber: string;  // Line 2
+  hostelBlock: string;   // Street Address / Area (kept key for backwards compatibility)
+  roomNumber: string;    // House / Flat / Door No. (kept key for backwards compatibility)
   phone: string;
+  landmark?: string;
+  city?: string;
+  pincode?: string;
+  latitude?: number;
+  longitude?: number;
+  locationText?: string;
 }
 
 export interface User {

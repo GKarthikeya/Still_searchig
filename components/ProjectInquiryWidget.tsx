@@ -212,6 +212,7 @@ export const ProjectInquiryWidget: React.FC<ProjectInquiryWidgetProps> = ({
           <button
             type="button"
             onClick={onOpen}
+            data-tour="custom-project"
             aria-label={hasDraft ? 'Resume custom project draft' : 'Request a custom project'}
             title={desktopLabel}
             className={`group relative overflow-hidden h-[56px] md:h-[60px] px-7 md:px-8 rounded-full ${basePillClass} text-[13px] md:text-sm font-bold tracking-normal transition-all duration-200 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 active:scale-[0.96] hover:-translate-y-0.5`}
