@@ -1,0 +1,5 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+[build.environment]
+# NODE_ENV is a runtime mode flag, and server.ts compares it with a standard mode name.
+SECRETS_SCAN_OMIT_KEYS = "NODE_ENV"
