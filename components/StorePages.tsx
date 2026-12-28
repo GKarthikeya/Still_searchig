@@ -23,6 +23,7 @@ import { TwoStepConfirmButton } from './TwoStepConfirmButton';
 import { CopyButton, formatTimestamp } from './CopyButton';
 import { ElectricOrderBurst } from './ElectricOrderBurst';
 import { DeliveryAddressForm } from './DeliveryAddressForm';
+import { ProductSeo } from './SeoHead';
 import { OrderLoadingOverlay } from './OrderLoadingOverlay';
 import {
   formatAddressLines,
@@ -87,7 +88,9 @@ export const ProductCard: React.FC<{
     >
       <img
         src={product.images[0]}
-        alt={product.name}
+        alt={`${product.name} — ${product.category} | Still Searching`}
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
       />
@@ -539,6 +542,9 @@ export const HomePage: React.FC<{
 
   return (
     <div className="space-y-4 md:space-y-8 pb-24 md:pb-12">
+      <h1 className="sr-only">
+        Still Searching — Electronics Components, Tools &amp; Ready-Made Student Projects
+      </h1>
       {ads.length > 0 && (
         <div
           ref={carouselRef}
@@ -572,7 +578,10 @@ export const HomePage: React.FC<{
                  ) : ad.type === 'image' ? (
                      <img 
                         src={ad.source} 
-                        alt="Background" 
+                        alt={ad.title ? `${ad.title} — Still Searching` : 'Still Searching featured promotion'}
+                        loading={index === currentAdIndex ? 'eager' : 'lazy'}
+                        decoding="async"
+                        fetchPriority={index === currentAdIndex ? 'high' : 'auto'}
                         referrerPolicy="no-referrer"
                         draggable={false}
                         className="w-full h-full object-cover opacity-60" 
@@ -1184,6 +1193,7 @@ export const ProductDetailPage: React.FC<{
 
   return (
     <div className="max-w-[1600px] mx-auto px-4 py-4 md:py-8">
+      <ProductSeo product={product} ratingSummary={liveRatingSummary} />
       <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden mb-12">
         <div className="grid md:grid-cols-2">
           
@@ -1222,7 +1232,10 @@ export const ProductDetailPage: React.FC<{
               <img 
                 key={selectedImageIndex}
                 src={product.images[selectedImageIndex]} 
-                alt={product.name} 
+                alt={`${product.name} — ${product.category}`}
+                loading="eager"
+                decoding="async"
+                fetchPriority="high"
                 referrerPolicy="no-referrer"
                 className="max-w-full max-h-full object-contain drop-shadow-lg animate-fade-in" 
               />
@@ -1243,7 +1256,7 @@ export const ProductDetailPage: React.FC<{
                         : 'border-gray-200 hover:border-blue-400 opacity-70 hover:opacity-100'
                     }`}
                   >
-                    <img src={img} alt={`View ${idx}`} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    <img src={img} alt={`${product.name} view ${idx + 1}`} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                   </button>
                 ))}
               </div>
@@ -1265,7 +1278,7 @@ export const ProductDetailPage: React.FC<{
             <h1 className="text-2xl md:text-4xl font-extrabold text-gray-900 mb-4 leading-tight">{product.name}</h1>
             <p className="text-gray-600 mb-6 md:mb-8 text-base md:text-lg leading-relaxed">{product.description}</p>
             <div className="mb-8">
-              <h3 className="font-bold text-gray-900 mb-3 text-sm uppercase tracking-wide">Specifications</h3>
+              <h2 className="font-bold text-gray-900 mb-3 text-sm uppercase tracking-wide">Specifications</h2>
               <ul className="space-y-2">
                 {product.specs.map((spec, i) => (
                   <li key={i} className="flex items-center text-gray-600 text-sm md:text-base">
@@ -1348,7 +1361,8 @@ export const ProductDetailPage: React.FC<{
              <img 
                key={selectedImageIndex} 
                src={product.images[selectedImageIndex]} 
-               alt="Full screen view" 
+               alt={`${product.name} enlarged view`}
+               decoding="async"
                referrerPolicy="no-referrer"
                className={`max-w-full max-h-full object-contain shadow-2xl animate-fade-in transition-transform duration-300 ${isZoomed ? 'scale-[2.5]' : 'scale-100'}`} 
              />
@@ -1753,9 +1767,9 @@ export const LoginPage: React.FC<AuthPageProps> = ({
       <div className="min-h-[75vh] flex items-center justify-center px-4 py-10">
          <div className="bg-white w-full max-w-md p-6 sm:p-8 rounded-2xl shadow-xl border border-gray-100">
             <div className="text-center mb-6">
-               <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mb-1.5">
+               <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mb-1.5">
                   {mode === 'signin' ? 'Welcome back' : 'Create your account'}
-               </h2>
+               </h1>
                <p className="text-sm text-gray-500">
                   {mode === 'signin'
                      ? 'Sign in to place orders, track deliveries, and manage your wishlist.'
@@ -3785,7 +3799,7 @@ export const OrderHistoryPage: React.FC<{
                                             onClick={() => navigate(`/order/${order.id}`)}
                                           >
                                               <div className="w-8 h-8 rounded bg-gray-100 flex-shrink-0 overflow-hidden">
-                                                  <img src={item.images[0]} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                                                  <img src={item.images[0]} alt={item.name} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                                               </div>
                                               <span className="text-gray-700 font-medium truncate">{item.name} <span className="text-gray-400 font-normal">x{item.quantity}</span></span>
                                           </div>

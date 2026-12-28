@@ -50,6 +50,30 @@ async function startServer() {
     res.json({ configured: Boolean(getGeminiClient()) });
   });
 
+  app.get('/robots.txt', (_req, res) => {
+    res
+      .type('text/plain; charset=utf-8')
+      .set('Cache-Control', 'public, max-age=3600')
+      .send('User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: https://stillsearching.in/sitemap.xml\n');
+  });
+
+  app.get('/sitemap.xml', (_req, res) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://stillsearching.in/</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>`;
+    res
+      .type('application/xml; charset=utf-8')
+      .set('Cache-Control', 'public, max-age=3600')
+      .send(xml);
+  });
+
   app.post('/api/ideas/titles', async (req, res) => {
     const domain = typeof req.body?.domain === 'string' ? req.body.domain.trim().slice(0, 120) : 'IoT';
     const theme = typeof req.body?.theme === 'string' ? req.body.theme.trim().slice(0, 120) : 'Smart';
@@ -159,8 +183,16 @@ async function startServer() {
 
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use('/images', express.static(path.join(distPath, 'images'), { maxAge: '7d' }));
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '30d', immutable: true }));
+    app.use(
+      express.static(distPath, {
+        index: false,
+        maxAge: '1h',
+      })
+    );
     app.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
+      res.set('Cache-Control', 'public, max-age=0, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {

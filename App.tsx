@@ -9,6 +9,7 @@ import { BrandWordmark } from './components/BrandWordmark';
 import { ProjectInquiryWidget } from './components/ProjectInquiryWidget';
 import { ButtonThemesProvider } from './components/ButtonThemesContext';
 import { SiteIntroTour, INTRO_TOUR_STORAGE_KEY } from './components/SiteIntroTour';
+import { RouteSeoManager } from './components/SeoHead';
 import { dataService } from './services/dataService';
 import { auth } from './firebase';
 import { Product, CartItem, User, Order, PaymentStatus, CustomProjectRequest, Address, ProductRatingSummary, OWNER_CONTACT_EMAIL } from './types';
@@ -291,7 +292,7 @@ const Footer: React.FC<{ onOpenProjectInquiry: () => void; onStartTour: () => vo
         </div>
       </div>
       <div className="pt-8 border-t border-gray-100 text-center text-sm text-gray-400">
-        <p>&copy; {new Date().getFullYear()} stillsearching.in. All rights reserved.</p>
+        <p>&copy; {new Date().getFullYear()} Still Searching (stillsearching.in). All rights reserved.</p>
       </div>
     </div>
   </footer>
@@ -1189,6 +1190,7 @@ const App: React.FC = () => {
     <ErrorBoundary>
       <ButtonThemesProvider>
         <Router>
+          <RouteSeoManager />
           <AppContent />
         </Router>
       </ButtonThemesProvider>

@@ -2164,7 +2164,7 @@ const InventoryManager: React.FC<{
                 <div className="grid grid-cols-4 md:grid-cols-6 gap-3">
                   {formData.images.map((img, idx) => (
                     <div key={idx} className="relative group aspect-square rounded-lg border border-gray-200 overflow-hidden bg-gray-50">
-                      <img src={img} alt="Product" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                      <img src={img} alt={formData.name || 'Product image preview'} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                       <button
                         type="button"
                         onClick={() => handleRemoveImage(idx)}
