@@ -5,8 +5,8 @@ interface BrandWordmarkProps {
   size?: 'sm' | 'md';
 }
 
-const STILL_CHARS = 'Still'.split('');
-const SEARCHING_CHARS = 'Searching'.split('');
+const STILL_CHARS = 'still'.split('');
+const SEARCHING_CHARS = 'searching'.split('');
 const TOTAL_CHARS = STILL_CHARS.length + SEARCHING_CHARS.length; // 14
 
 const REAL_MAGNIFIER_SRC =
@@ -514,8 +514,6 @@ export const BrandWordmark: React.FC<BrandWordmarkProps> = ({
               </span>
             ))}
           </span>
-
-          <span className="inline-block w-[0.26em]" aria-hidden="true" />
 
           <span className="inline-flex items-baseline">
             {SEARCHING_CHARS.map((ch, idx) => {
